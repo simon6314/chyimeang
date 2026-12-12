@@ -329,3 +329,7 @@ body[data-tab=cust] main { padding-bottom: calc(var(--tab-h) + 140px + env(safe-
 .per input { padding: 8px 6px; text-align: center; }
 .qty-l span { display: grid; grid-template-columns: 1fr 70px; gap: 6px; }
 @media (min-width: 760px) { .prow-main { grid-template-columns: 1fr 1.4fr; } }
+.comp-pick { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.comp-pick #custModelBtn { padding: 4px 12px; border-radius: 99px; font-size: 13.5px; background: #fff; border: 1px dashed #b9c6d8; color: var(--main2); white-space: nowrap; max-width: 45vw; overflow: hidden; text-overflow: ellipsis; }
+.comp-pick #custModelBtn.chosen { border-style: solid; border-color: #d97706; background: var(--accent-bg); color: #8a4b00; font-weight: 700; }
+.comp-pick #custPickBtn { max-width: 45vw; }

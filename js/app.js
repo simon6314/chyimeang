@@ -290,7 +290,7 @@ function custProfile(recs) {
 let custFilter = '';
 function renderCust() {
   // 換到別的客戶頁面時，輸入框的客戶跟著換
-  if (renderCust.last !== route.id) { custPicked = ''; renderCust.last = route.id; }
+  if (renderCust.last !== route.id) { if (!(custPicked && custPicked === route.id)) custModel = ''; custPicked = ''; renderCust.last = route.id; }
   paintCustPick();
   const pane = $('#custPane');
   const name = route.id;
@@ -361,34 +361,66 @@ function pickCustomer(current) {
     items: customers().map(c => ({ v: c.name, sub: `${c.recs.length} 筆 · ${fmtDay(c.last)}` })) });
 }
 let custPicked = '';   // 輸入框上方選好的客戶（空白＝從打的字判斷）
+let custModel = '';    // 輸入框上方選好的機種
+const MODEL_KEYS = ['機型', '型號', '機種'];
+// 機種選單：這位客戶用過的排最前面，再來是機台零件裡的機種、其他客戶的機種
+function pickModel(customer, current) {
+  const seen = new Set(), items = [];
+  const add = (v, sub, icon) => { const k = norm(v); if (!v || seen.has(k)) return; seen.add(k); items.push({ v, sub, icon, sq: true }); };
+  Store.cust.filter(r => r.customer === customer).forEach(r => (r.items || []).forEach(i => { if (i.key && MODEL_KEYS.includes(i.key)) add(i.value, '這位客戶的機種', '⭐'); }));
+  machines().forEach(m => add(m.name, `機台零件：${m.rows.length} 個料號`, '🛠️'));
+  Store.cust.forEach(r => (r.items || []).forEach(i => { if (i.key && MODEL_KEYS.includes(i.key)) add(i.value, `客戶：${r.customer}`, '🏭'); }));
+  return pickFrom({ title: '選擇機種', items, current, placeholder: '搜尋或輸入新機種', newText: v => `＋ 新機種「${v}」`, empty: '還沒有機種，在上面輸入就能新增。' });
+}
 composer($('#custComposer'), {
-  placeholder: '打一段話記錄，例：耗材：濾心 2個、皮帶 A-42 1條',
+  placeholder: '打一段話記錄',
   onSend: (text, files, reset) => {
     const cur = custPicked || (route.tab === 'cust' ? route.id : '');
     // 選了客戶又在開頭打了客戶名字，就把名字拿掉
     if (cur && text.startsWith(cur)) text = text.slice(cur.length).replace(/^[\s，,：:、]+/, '');
-    const parsed = Parse.parseCustomer(text, cur);
+    let parsed;
+    const labeled = text.split('\n').filter(l => /^(客戶|機型|型號|機種|日期|事件|耗材|零件|電話|地址|聯絡人)\s*[:：]?/.test(l.trim())).length;
+    if (custModel && !labeled && !/^(耗材|零件|材料|更換)\s*[:：]/.test(text)) {
+      // 選好客戶、機種之後，輸入框打的就是事件
+      parsed = { customer: cur, date: '', info: [{ key: '事件', value: text }], items: [] };
+    } else parsed = Parse.parseCustomer(text, cur);
+    if (custModel && !parsed.info.some(i => MODEL_KEYS.includes(i.key))) parsed.info.unshift({ key: '機型', value: custModel });
     editCust({ id: '', customer: parsed.customer, date: parsed.date, text, items: [...parsed.info, ...parsed.items], photos: [] }, files, () => { reset(); });
   },
 });
 (function () {
   const bar = document.createElement('div');
   bar.className = 'comp-pick';
-  bar.innerHTML = '<span class="muted">客戶</span><button type="button" id="custPickBtn"></button><button type="button" class="link hidden" id="custPickClear">改成從文字判斷</button>';
+  bar.innerHTML = '<button type="button" id="custPickBtn"></button><button type="button" id="custModelBtn"></button><button type="button" class="link hidden" id="custPickClear">清除</button>';
   $('#custComposer').prepend(bar);
-  $('#custPickBtn').addEventListener('click', async () => { const v = await pickCustomer(custPicked || route.id); if (v != null) { custPicked = v; paintCustPick(); } });
-  $('#custPickClear').addEventListener('click', () => { custPicked = ''; paintCustPick(); });
+  $('#custPickBtn').addEventListener('click', async () => {
+    const v = await pickCustomer(custPicked || route.id);
+    if (v != null && v !== (custPicked || route.id)) { custPicked = v; custModel = ''; }
+    paintCustPick();
+  });
+  $('#custModelBtn').addEventListener('click', async () => {
+    const cur = custPicked || (route.tab === 'cust' ? route.id : '');
+    const v = await pickModel(cur, custModel);
+    if (v != null) custModel = v;
+    paintCustPick();
+    $('#custComposer textarea').focus();
+  });
+  $('#custPickClear').addEventListener('click', () => { custPicked = ''; custModel = ''; paintCustPick(); });
 })();
 function paintCustPick() {
   const cur = custPicked || (route.tab === 'cust' ? route.id : '');
-  $('#custPickBtn').innerHTML = cur ? `👤 ${esc(cur)} ▾` : '從列表選擇 ▾';
+  $('#custPickBtn').innerHTML = cur ? `👤 ${esc(cur)} ▾` : '👤 客戶 ▾';
   $('#custPickBtn').classList.toggle('chosen', !!cur);
-  $('#custPickClear').classList.toggle('hidden', !custPicked || custPicked === route.id);
-  $('#custComposer textarea').placeholder = cur ? `記錄「${cur}」：濾心 2個、皮帶 1條…` : '先選客戶，或直接打「客戶名 零件…」';
+  $('#custModelBtn').innerHTML = custModel ? `🛠️ ${esc(custModel)} ▾` : '🛠️ 機種 ▾';
+  $('#custModelBtn').classList.toggle('chosen', !!custModel);
+  $('#custPickClear').classList.toggle('hidden', !(custPicked && custPicked !== route.id) && !custModel);
+  $('#custComposer textarea').placeholder = custModel ? `輸入事件…` : cur ? `記錄「${cur}」，或先選機種再打事件` : '先選客戶、機種，再輸入事件';
 }
 function editCust(rec, newFiles = [], onSaved) {
   const st = { photos: (rec.photos || []).slice(), pending: newFiles.slice(), removed: [] };
   let info = (rec.items || []).filter(i => i.key && !isEvent(i.key)).map(i => ({ ...i }));
+  const mi = info.findIndex(i => MODEL_KEYS.includes(i.key));
+  let model = mi >= 0 ? info.splice(mi, 1)[0].value : '';
   let evKey = (recEvent(rec)[0] || {}).key || '事件';
   let event = recEvent(rec).map(i => i.value).join('\n');
   let date = rec.date || String(rec.time || '').slice(0, 10) || nowIso().slice(0, 10);
@@ -408,9 +440,10 @@ function editCust(rec, newFiles = [], onSaved) {
       <p class="muted small">我把你打的內容整理成下面的欄位，哪裡不對直接改。</p>
       <div class="field"><label>客戶</label><input type="hidden" id="fCust" value="${esc(rec.customer)}">
         <button type="button" class="pick-field${rec.customer ? '' : ' empty'}" data-pickcust>${rec.customer ? `<span class="avatar sm">${esc([...rec.customer][0])}</span><b>${esc(rec.customer)}</b>${names.includes(rec.customer) ? '' : '<em class="new-tag">新客戶</em>'}` : '<span>點這裡選擇客戶</span>'}<i>▾</i></button></div>
-      <div class="field two-col"><div><label>日期</label><input type="date" id="fDate" value="${esc(date)}"></div><div></div></div>
+      <div class="field two-col"><div><label>機種</label><button type="button" class="pick-field${model ? '' : ' empty'}" data-pickmodel>${model ? `<span>🛠️</span><b>${esc(model)}</b>` : '<span>點這裡選擇機種</span>'}<i>▾</i></button></div>
+        <div><label>日期</label><input type="date" id="fDate" value="${esc(date)}"></div></div>
       <div class="field"><label>${esc(evKey)} <small class="muted">發生什麼事、做了什麼</small></label><textarea id="fEvent" rows="3" placeholder="例：配重原68T改58T，配重銷跟著修改">${esc(event)}</textarea></div>
-      <div class="field"><label>客戶資料 <small class="muted">機型、電話、地址、聯絡人…</small></label>
+      <div class="field"><label>客戶資料 <small class="muted">電話、地址、聯絡人、序號…</small></label>
         <div class="rows">${info.map((i, n) => `<div class="erow two" data-info><input data-k="key" value="${esc(i.key)}" placeholder="項目"><input data-k="value" value="${esc(i.value)}" placeholder="內容"><button type="button" class="rm" data-rmrow aria-label="刪除">✕</button></div>`).join('')}</div>
         <button type="button" class="add" data-addinfo>＋ 客戶資料</button></div>
       <div class="field"><label>零件・耗材 <small class="muted">${items.length} 項</small></label>
@@ -426,6 +459,7 @@ function editCust(rec, newFiles = [], onSaved) {
   const repaint = () => { collect(); paint(); };
   bindPhotoEditor(s0, st, repaint);
   s0.addEventListener('click', async e => {
+    if (e.target.closest('[data-pickmodel]')) { collect(); const v = await pickModel(rec.customer, model); if (v != null) { model = v; paint(); } return; }
     if (e.target.closest('[data-pickcust]')) { collect(); const v = await pickCustomer(rec.customer); if (v != null) { rec.customer = v; paint(); } return; }
     if (e.target.closest('[data-addinfo]')) { collect(); info.push({ key: '', value: '' }); paint(); }
     if (e.target.closest('[data-additem]')) { collect(); items.push({ name: '', spec: '', qty: '', unit: '' }); paint(); }
@@ -445,7 +479,7 @@ function editCust(rec, newFiles = [], onSaved) {
         // 日期用你填的那天，時間沿用原本的（新紀錄用現在時間），同一天的紀錄才排得出先後
         const hms = (String(rec.time || '').split('T')[1] || nowIso().split('T')[1]);
         const evItems = event ? [{ key: evKey, value: event }] : [];
-        const row = { id: rec.id || '', time: `${date}T${hms}`, customer: rec.customer, text: rec.text, items: [...info, ...evItems, ...items], photos: [...st.photos, ...ids] };
+        const row = { id: rec.id || '', time: `${date}T${hms}`, customer: rec.customer, text: rec.text, items: [...(model ? [{ key: '機型', value: model }] : []), ...info, ...evItems, ...items], photos: [...st.photos, ...ids] };
         await withAuth(() => Store.save('cust', [row]));
         if (st.removed.length) Api.post({ action: 'trashFiles', fileIds: st.removed }).catch(() => {});
         closeModal(); if (onSaved) onSaved();

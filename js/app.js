@@ -1,6 +1,6 @@
 // 零件資料庫：畫面
-const ICON = { cust: '👥', docs: '📄', mach: '🛠️' };
-const TITLE = { cust: '客戶紀錄', docs: '零件文件', mach: '機台零件' };
+const ICON = { cust: '👥', docs: '📄', mach: '🛠️', todo: '✅' };
+const TITLE = { cust: '客戶紀錄', docs: '零件文件', mach: '機台零件', todo: '待辦事項' };
 let route = { tab: 'search', id: '' };
 let searchScope = 'all';
 
@@ -148,6 +148,12 @@ function docHit(d, q) {
     <div><div class="hit-top"><b>${highlight(d.name, q)}</b></div>
     <small class="muted">${[d.category, d.tags].filter(Boolean).map(x => highlight(x, q)).join(' · ')}${d.category || d.tags ? ' · ' : ''}${docType(d)} · ${fmtDay(d.time)}</small></div></button>`;
 }
+function todoHit(t, q) {
+  const done = t.done === true || t.done === 'TRUE' || t.done === 'true';
+  return `<button type="button" class="hit todo-hit${done ? ' done' : ''}" data-todohit="${esc(t.id)}">
+    <div class="hit-top"><span class="tk">${done ? '✓' : ''}</span><b>${highlight(t.text, q)}</b></div>
+    <small class="muted">${done ? `✔️ 已完成 · ${fmtDay(t.doneAt || t.updated)}` : `⏳ 未完成 · 建立於 ${fmtDay(t.time)}`}</small></button>`;
+}
 function machHit(m, q) {
   return `<a class="hit" href="#mach/${encodeURIComponent(m.machine)}">
     <div class="hit-top"><b>${highlight(m.part || m.partNo, q)}</b>${m.qty ? `<span class="qty">合計 ${esc(m.qty)}${esc(m.unit || '')}</span>` : ''}</div>
@@ -165,9 +171,9 @@ function renderSearch() {
       ${recentHtml()}`;
     return;
   }
-  const groups = ['cust', 'docs', 'mach'].filter(k => searchScope === 'all' || searchScope === k).map(k => {
+  const groups = ['cust', 'docs', 'mach', 'todo'].filter(k => searchScope === 'all' || searchScope === k).map(k => {
     const r = rank(Store[k], q, Fields[k]);
-    const render = k === 'cust' ? custHit : k === 'docs' ? docHit : machHit;
+    const render = { cust: custHit, docs: docHit, mach: machHit, todo: todoHit }[k];
     return { k, full: r.full, partial: r.partial, render };
   });
   const total = groups.reduce((n, g) => n + g.full.length, 0);
@@ -185,6 +191,8 @@ $('#qResults').addEventListener('click', e => {
   if (m) { $$('#scope button').find(b => b.dataset.s === m.dataset.scope).click(); return; }
   const d = e.target.closest('[data-doc]');
   if (d) openDoc(d.dataset.doc);
+  const th = e.target.closest('[data-todohit]');
+  if (th) { const t = Store.todo.find(x => x.id === th.dataset.todohit); if (t) editTodo(t); }
   const r = e.target.closest('[data-rec]');
   if (r) sessionStorage.setItem('cm_focus', r.dataset.rec);
 });
@@ -882,14 +890,14 @@ function editTodo(t) {
     if (e.target.closest('[data-del]')) {
       if (!(await confirmBox('刪除這個待辦事項？'))) return;
       busy(true, '刪除中…');
-      try { await withAuth(() => Store.del('todo', [t.id])); closeModal(); renderTodo(); } catch (err) { toast('刪除失敗：' + err.message); } finally { busy(false); }
+      try { await withAuth(() => Store.del('todo', [t.id])); closeModal(); render(); } catch (err) { toast('刪除失敗：' + err.message); } finally { busy(false); }
     }
     if (e.target.closest('[data-save]')) {
       const text = $('#tdText').value.trim(); if (!text) return toast('內容不能空白');
       const done = $('#tdDone').checked;
       const row = { ...t, text, done, doneAt: done ? (isDone(t) ? t.doneAt : nowIso()) : '' };
       busy(true, '儲存中…');
-      try { await withAuth(() => Store.save('todo', [row])); closeModal(); renderTodo(); } catch (err) { toast('儲存失敗：' + err.message); } finally { busy(false); }
+      try { await withAuth(() => Store.save('todo', [row])); closeModal(); render(); } catch (err) { toast('儲存失敗：' + err.message); } finally { busy(false); }
     }
   });
 }

@@ -351,3 +351,8 @@ body[data-tab=cust] main { padding-bottom: calc(var(--tab-h) + 140px + env(safe-
 @keyframes tickpop { 50% { transform: scale(1.3); } }
 .chk { display: flex; align-items: center; gap: 8px; font-weight: 700; }
 .chk input { width: 20px; height: 20px; }
+.todo-hit .hit-top { justify-content: flex-start; align-items: flex-start; }
+.todo-hit .hit-top b { white-space: pre-wrap; font-weight: 500; }
+.todo-hit .tk { flex: none; width: 20px; height: 20px; border-radius: 50%; border: 2px solid #b9c6d8; display: grid; place-items: center; font-size: 11px; color: #fff; font-weight: 900; margin-top: 2px; }
+.todo-hit.done .tk { background: var(--ok); border-color: var(--ok); }
+.todo-hit.done b { text-decoration: line-through; color: var(--muted); }

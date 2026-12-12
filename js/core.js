@@ -129,7 +129,8 @@ const itemText = it => [it.name, it.spec, it.qty ? it.qty + (it.unit || '') : ''
 const Fields = {
   cust: r => [[r.customer, 3], [(r.items || []).filter(i => !i.key).map(itemText).join('、'), 2], [(r.items || []).filter(i => i.key).map(i => i.key + i.value).join(' '), 1], [r.text, 1]],
   docs: d => [[d.name, 3], [d.tags, 2], [d.category, 2], [d.fileName, 1]],
-  mach: m => [[m.part, 3], [m.partNo, 3], [m.machine, 2], [m.position, 1.5], [m.note, 1], [m.text, 0.5]],
+  // 同一組的原文包含其他零件，所以有分組的資料不比對原文，不然搜一個料號會跑出整組
+  mach: m => [[m.part, 3], [m.partNo, 3], [m.machine, 2], [m.position, 1.5], [m.note, 1], [m.group ? '' : m.text, 0.5]],
 };
 
 // ── 圖片：上傳前先縮小，照片從 Drive 載入 ──

@@ -149,8 +149,8 @@ function docHit(d, q) {
 }
 function machHit(m, q) {
   return `<a class="hit" href="#mach/${encodeURIComponent(m.machine)}">
-    <div class="hit-top"><b>${highlight(m.part || m.partNo, q)}</b>${m.qty ? `<span class="qty">× ${esc(m.qty)}${esc(m.unit || '')}</span>` : ''}</div>
-    <small class="muted">🛠️ ${highlight(m.machine || '（未填機台）', q)}${m.partNo ? ' · 🏷️ ' + highlight(m.partNo, q) : ''}${m.position ? ' · 📍 ' + highlight(m.position, q) : ''}${m.photos && m.photos.length ? ' · 📷 ' + m.photos.length : ''}</small></a>`;
+    <div class="hit-top"><b>${highlight(m.part || m.partNo, q)}</b>${m.qty ? `<span class="qty">合計 ${esc(m.qty)}${esc(m.unit || '')}</span>` : ''}</div>
+    <small class="muted">🛠️ ${highlight(m.machine || '（未填機台）', q)}${m.partNo ? ' · 🏷️ ' + highlight(m.partNo, q) : ''}${m.position ? ' · 📍 ' + highlight(m.position, q) : ''}${m.setQty ? ` · ${(m.per && m.per !== '1') ? '每組×' + esc(m.per) + '，' : ''}${esc(m.setQty)}` : ''}${m.photos && m.photos.length ? ' · 📷 ' + m.photos.length : ''}</small></a>`;
 }
 function renderSearch() {
   const q = qInput.value.trim();
@@ -334,26 +334,31 @@ function renderCust() {
 }
 $('#custPane').addEventListener('click', e => { const b = e.target.closest('[data-edit-cust]'); if (b) editCust(Store.cust.find(r => r.id === b.dataset.editCust)); });
 // 客戶選單：從列表點選，也可以搜尋或新增
-function pickCustomer(current) {
+// 通用的列表選單：可搜尋、可新增。items: [{ v: 值, sub: 小字, icon: 圖示 }]
+function pickFrom({ title, items, current, placeholder, newText = v => `＋ 新增「${v}」`, empty = '還沒有資料，在上面輸入就能新增。' }) {
   return new Promise(ok => {
-    const list = customers();
-    const d = dialog(`<div class="sheet-head"><h3>選擇客戶</h3><button type="button" class="x" data-pv="__cancel" aria-label="關閉">✕</button></div>
-      <input type="search" id="pkQ" placeholder="搜尋或輸入新客戶名稱" autocomplete="off">
+    const d = dialog(`<div class="sheet-head"><h3>${esc(title)}</h3><button type="button" class="x" data-pv="__cancel" aria-label="關閉">✕</button></div>
+      <input type="search" id="pkQ" placeholder="${esc(placeholder || '搜尋或輸入新的')}" autocomplete="off">
       <div class="pk-list" id="pkList"></div>`);
     d.classList.add('picker');
     const paint = () => {
       const q = $('#pkQ').value.trim();
-      const shown = q ? rank(list, q, c => [[c.name, 1]]).full : list;
-      const exact = list.some(c => norm(c.name) === norm(q));
-      $('#pkList').innerHTML = (q && !exact ? `<button type="button" class="pk-item new" data-pv="${esc(q)}">＋ 新增客戶「${esc(q)}」</button>` : '')
-        + shown.map(c => `<button type="button" class="pk-item${c.name === current ? ' on' : ''}" data-pv="${esc(c.name)}"><span class="avatar sm">${esc([...c.name][0] || '?')}</span><span><b>${highlight(c.name, q)}</b><small class="muted">${c.recs.length} 筆 · ${fmtDay(c.last)}</small></span>${c.name === current ? '<i>✓</i>' : ''}</button>`).join('')
-        + (!q && !list.length ? '<p class="muted small" style="padding:10px">還沒有客戶，在上面輸入名稱就能新增。</p>' : '');
+      const shown = q ? rank(items, q, it => [[it.v, 2], [it.sub || '', 1]]).full : items;
+      const exact = items.some(it => norm(it.v) === norm(q));
+      $('#pkList').innerHTML = (q && !exact ? `<button type="button" class="pk-item new" data-pv="${esc(q)}">${esc(newText(q))}</button>` : '')
+        + shown.slice(0, 200).map(it => `<button type="button" class="pk-item${it.v === current ? ' on' : ''}" data-pv="${esc(it.v)}"><span class="avatar sm${it.sq ? ' sq' : ''}">${esc(it.icon || [...it.v][0] || '?')}</span><span><b>${highlight(it.v, q)}</b>${it.sub ? `<small class="muted">${highlight(it.sub, q)}</small>` : ''}</span>${it.hit ? '<em class="new-tag">相符</em>' : ''}${it.v === current ? '<i>✓</i>' : ''}</button>`).join('')
+        + (!q && !items.length ? `<p class="muted small" style="padding:10px">${esc(empty)}</p>` : '');
     };
     paint();
+    setTimeout(() => { if (matchMedia('(hover: hover)').matches) $('#pkQ').focus(); }, 50);
     $('#pkQ').addEventListener('input', paint);
     $('#pkQ').addEventListener('keydown', e => { if (e.key === 'Enter' && $('#pkQ').value.trim()) { const first = $('#pkList [data-pv]'); closeDialog(); ok(first ? first.dataset.pv : $('#pkQ').value.trim()); } });
     d.addEventListener('click', e => { const b = e.target.closest('[data-pv]'); if (!b) return; closeDialog(); ok(b.dataset.pv === '__cancel' ? null : b.dataset.pv); });
   });
+}
+function pickCustomer(current) {
+  return pickFrom({ title: '選擇客戶', current, placeholder: '搜尋或輸入新客戶名稱', newText: v => `＋ 新增客戶「${v}」`, empty: '還沒有客戶，在上面輸入名稱就能新增。',
+    items: customers().map(c => ({ v: c.name, sub: `${c.recs.length} 筆 · ${fmtDay(c.last)}` })) });
 }
 let custPicked = '';   // 輸入框上方選好的客戶（空白＝從打的字判斷）
 composer($('#custComposer'), {
@@ -557,106 +562,198 @@ function openDoc(id) {
 }
 
 // ═══════════════ 3. 機台零件 ═══════════════
+// 一「組」＝同一個使用位置、一起用的幾個零件（例如螺絲＋華司＋螺帽×2），數量是「幾組」
 let machFilter = '';
 function machines() {
   const map = {};
   Store.mach.forEach(r => { const k = r.machine || '（未填機台）'; (map[k] || (map[k] = { name: k, rows: [], last: '' })).rows.push(r); if (String(r.updated || r.time) > map[k].last) map[k].last = String(r.updated || r.time); });
   return Object.values(map).sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant', { numeric: true }));
 }
+const groupKey = r => r.group || r.id;
+function machGroups(rows) {
+  const map = {};
+  rows.forEach(r => { (map[groupKey(r)] || (map[groupKey(r)] = [])).push(r); });
+  return Object.values(map).map(rs => {
+    const f = rs[0];
+    // 舊資料沒有組數：數量就是組數
+    const setQty = f.setQty || (f.group ? '' : [f.qty, f.unit].filter(Boolean).join(''));
+    return { key: groupKey(f), rows: rs, machine: f.machine, position: f.position, setQty, note: f.note, photos: [...new Set(rs.flatMap(r => r.photos || []))] };
+  }).sort((a, b) => String(a.position).localeCompare(String(b.position), 'zh-Hant', { numeric: true }));
+}
+const perOf = r => r.group ? (r.per || '1') : '1';
+function totalOf(r, setQty) {
+  const n = parseFloat(setQty), p = parseFloat(perOf(r)) || 1;
+  return n ? n * p : '';
+}
 function renderMach() {
   const pane = $('#machPane');
   const name = route.id;
   if (!name) {
     const list = machines();
-    const shown = machFilter ? rank(list, machFilter, m => [[m.name, 3], [m.rows.map(r => r.part + ' ' + r.position).join(' '), 1]]).full : list;
-    pane.innerHTML = `<div class="pane-head"><h2>🛠️ 機台零件</h2><span class="muted">${list.length} 台 · ${Store.mach.length} 筆</span></div>
-      <div class="filter"><input type="search" id="machFilter" placeholder="篩選機台或零件…" value="${esc(machFilter)}"></div>
+    const shown = machFilter ? rank(list, machFilter, m => [[m.name, 3], [m.rows.map(r => [r.part, r.partNo, r.position].join(' ')).join(' '), 1]]).full : list;
+    pane.innerHTML = `<div class="pane-head"><h2>🛠️ 機台零件</h2><span class="muted">${list.length} 種機台 · ${Store.mach.length} 個料號</span></div>
+      <div class="filter"><input type="search" id="machFilter" placeholder="篩選機種、品名、料號…" value="${esc(machFilter)}"></div>
       ${shown.length ? `<div class="cards">${shown.map(m => {
         const photos = new Set(m.rows.flatMap(r => r.photos || [])).size;
+        const groups = machGroups(m.rows).length;
         return `<a class="card mach-card" href="#mach/${encodeURIComponent(m.name)}"><div class="avatar sq">🛠️</div>
-          <div class="cc-main"><b>${highlight(m.name, machFilter)}</b><small class="muted">${m.rows.length} 種零件${photos ? ` · 📷 ${photos}` : ''} · ${fmtDay(m.last)}</small>
-          <div class="chips">${m.rows.slice(0, 4).map(r => `<span class="chip">${highlight(r.part, machFilter)}</span>`).join('')}${m.rows.length > 4 ? `<span class="chip more">+${m.rows.length - 4}</span>` : ''}</div></div></a>`;
-      }).join('')}</div>` : `<div class="empty">${machFilter ? '沒有符合的機台' : `<b>還沒有機台零件</b><br>在下面輸入框打，例如：<br><code>A機台 用到 M20x50L螺絲 在主軸底座 總共用到8支</code><br>一行一筆，可以一次打很多行。`}</div>`}`;
+          <div class="cc-main"><b>${highlight(m.name, machFilter)}</b><small class="muted">${groups} 個使用位置 · ${m.rows.length} 個料號${photos ? ` · 📷 ${photos}` : ''} · ${fmtDay(m.last)}</small>
+          <div class="chips">${m.rows.slice(0, 4).map(r => `<span class="chip">${highlight(r.part || r.partNo, machFilter)}</span>`).join('')}${m.rows.length > 4 ? `<span class="chip more">+${m.rows.length - 4}</span>` : ''}</div></div></a>`;
+      }).join('')}</div>` : `<div class="empty">${machFilter ? '沒有符合的機台' : `<b>還沒有機台零件</b><br>在下面輸入框打，例如：<br><code>機種 PF4A<br>料號 4AA024080<br>品名 M24*80L外六角螺絲<br>使用位置 進料室<br>數量 6組</code>`}</div>`}`;
     const f = $('#machFilter');
     f.addEventListener('input', () => { machFilter = f.value; const pos = f.selectionStart; renderMach(); const nf = $('#machFilter'); nf.focus(); nf.setSelectionRange(pos, pos); });
   } else {
-    const rows = Store.mach.filter(r => (r.machine || '（未填機台）') === name).sort((a, b) => String(a.position).localeCompare(String(b.position), 'zh-Hant') || String(a.part).localeCompare(String(b.part), 'zh-Hant'));
+    const rows = Store.mach.filter(r => (r.machine || '（未填機台）') === name);
+    const groups = machGroups(rows);
     const photos = [...new Set(rows.flatMap(r => r.photos || []))];
     pane.innerHTML = `<div class="pane-head"><a class="back" href="#mach">‹ 機台列表</a></div>
-      <div class="profile"><div class="avatar lg sq">🛠️</div><div><h2>${esc(name)}</h2><small class="muted">${rows.length} 種零件${rows.some(r => parseFloat(r.qty)) ? ` · 共 ${rows.reduce((n, r) => n + (parseFloat(r.qty) || 0), 0)} 個` : ''}</small></div></div>
-      <div class="filter"><input type="search" id="machRowFilter" placeholder="在這台機台裡找零件…"></div>
-      <div class="box"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>品名</th><th>位置</th><th>數量</th><th></th></tr></thead><tbody id="machRows">
-        ${rows.map(r => `<tr data-row="${esc(r.id)}" data-s="${esc(norm(r.part + (r.partNo || '') + r.position + r.note))}"><td><b>${esc(r.part)}</b>${r.partNo ? `<br><small class="pn">料號 ${esc(r.partNo)}</small>` : ''}${r.note ? `<br><small class="muted">${esc(r.note)}</small>` : ''}</td><td>${esc(r.position)}</td><td class="num">${esc(r.qty)}${esc(r.unit || '')}</td><td>${r.photos && r.photos.length ? `📷${r.photos.length}` : ''}</td></tr>`).join('')}
-      </tbody></table></div><p class="muted small">點一列可以看照片、修改或刪除。</p></div>
-      ${photos.length ? `<div class="box"><h3>照片 <small>${photos.length}</small></h3>${photoStrip(photos, 300)}</div>` : ''}`;
-    $('#machRowFilter').addEventListener('input', e => { const t = tokenize(e.target.value); $$('#machRows tr').forEach(tr => { tr.hidden = t.length && !t.every(x => tr.dataset.s.includes(x)); }); });
+      <div class="profile"><div class="avatar lg sq">🛠️</div><div><h2>${esc(name)}</h2><small class="muted">${groups.length} 個使用位置 · ${rows.length} 個料號</small></div></div>
+      <div class="filter"><input type="search" id="machRowFilter" placeholder="在這台機台裡找品名、料號、位置…"></div>
+      <div class="sets">${groups.map(g => `<div class="box set" data-group="${esc(g.key)}" data-s="${esc(norm(g.position + g.note + g.rows.map(r => r.part + (r.partNo || '')).join('')))}">
+        <div class="set-head"><b>📍 ${esc(g.position || '（未填位置）')}</b>${g.setQty ? `<span class="qty">${esc(g.setQty)}</span>` : ''}<button type="button" class="link" data-editg="${esc(g.key)}">編輯</button></div>
+        <div class="tbl-wrap"><table class="tbl"><thead><tr><th>料號</th><th>品名</th><th>${g.rows.length > 1 ? '每組' : ''}</th><th>合計</th></tr></thead><tbody>
+        ${g.rows.map(r => { const t = totalOf(r, g.setQty); return `<tr data-editg="${esc(g.key)}"><td class="pn">${esc(r.partNo || '—')}</td><td><b>${esc(r.part)}</b></td><td class="num">${g.rows.length > 1 || perOf(r) !== '1' ? '×' + esc(perOf(r)) : ''}</td><td class="num">${t !== '' ? esc(t) : ''}</td></tr>`; }).join('')}
+        </tbody></table></div>
+        ${g.note ? `<p class="muted small">${esc(g.note)}</p>` : ''}${photoStrip(g.photos, 200)}</div>`).join('')}</div>
+      ${photos.length > 1 ? `<div class="box"><h3>所有照片 <small>${photos.length}</small></h3>${photoStrip(photos, 300)}</div>` : ''}`;
+    $('#machRowFilter').addEventListener('input', e => { const t = tokenize(e.target.value); $$('.set[data-s]').forEach(el => { el.hidden = t.length && !t.every(x => el.dataset.s.includes(x)); }); });
   }
 }
-$('#machPane').addEventListener('click', e => { const tr = e.target.closest('[data-row]'); if (tr) editMach([Store.mach.find(r => r.id === tr.dataset.row)], [], null, false); });
+$('#machPane').addEventListener('click', e => {
+  if (e.target.closest('[data-zoom]')) return;
+  const g = e.target.closest('[data-editg]'); if (!g) return;
+  const rows = Store.mach.filter(r => groupKey(r) === g.dataset.editg);
+  const gg = machGroups(rows)[0];
+  editMach([{ group: gg.key, machine: gg.machine, position: gg.position, setQty: parseFloat(gg.setQty) ? String(parseFloat(gg.setQty)) : gg.setQty, setUnit: (String(gg.setQty).match(/[^\d.\s]+$/) || [''])[0], note: gg.note, text: rows[0].text, photos: gg.photos, parts: rows.map(r => ({ id: r.id, time: r.time, partNo: r.partNo || '', part: r.part, per: perOf(r) })) }], [], null, false);
+});
 composer($('#machComposer'), {
-  placeholder: '機種 PF4A／料號 4AA024080／品名 M24*80L螺絲／使用位置 進料室（一行一欄）',
+  placeholder: '機種 PF4A／料號 4AA024080／品名 M24*80L螺絲／使用位置 進料室／數量 6組（一行一欄）',
   onSend: (text, files, reset) => {
     const lastMachine = route.tab === 'mach' ? route.id : '';
-    let rows = Parse.parseMachine(text, lastMachine);
-    if (!rows.length) rows = [{ machine: lastMachine, partNo: '', part: '', position: '', qty: '', unit: '', text }];
-    editMach(rows.map(r => ({ id: '', note: '', photos: [], ...r })), files, reset, true);
+    let sets = Parse.parseMachineSets(text, lastMachine);
+    if (!sets.length) sets = [{ machine: lastMachine, position: '', setQty: '', setUnit: '組', note: text, text, parts: [{ partNo: '', part: '', per: '1' }] }];
+    editMach(sets, files, reset, true);
   },
 });
-function editMach(rows, newFiles = [], onSaved, isNew) {
-  rows = rows.map(r => ({ ...r }));
-  const st = { photos: isNew ? [] : (rows[0].photos || []).slice(), pending: newFiles.slice(), removed: [] };
-  const names = machines().map(m => m.name);
+// 料號、品名的選單：從已經存過的資料挑，挑了料號會自動帶出品名（反過來也一樣）
+function partIndex() {
+  const byNo = {}, byName = {};
+  Store.mach.forEach(r => {
+    if (r.partNo) { (byNo[r.partNo] || (byNo[r.partNo] = { names: new Set(), machines: new Set() })); if (r.part) byNo[r.partNo].names.add(r.part); byNo[r.partNo].machines.add(r.machine); }
+    if (r.part) { (byName[r.part] || (byName[r.part] = { nos: new Set(), machines: new Set() })); if (r.partNo) byName[r.part].nos.add(r.partNo); byName[r.part].machines.add(r.machine); }
+  });
+  return { byNo, byName };
+}
+function editMach(sets, newFiles = [], onSaved, isNew) {
+  sets = sets.map(s => ({ ...s, parts: s.parts.map(p => ({ ...p })) }));
+  const st = { photos: isNew ? [] : (sets[0].photos || []).slice(), pending: newFiles.slice(), removed: [] };
+  const origIds = isNew ? [] : sets[0].parts.map(p => p.id).filter(Boolean);
   const collect = () => {
-    rows = $$('[data-mrow]').map((el, i) => ({ ...rows[+el.dataset.mrow], machine: $('[data-k=machine]', el).value.trim(), partNo: $('[data-k=partNo]', el).value.trim(), part: $('[data-k=part]', el).value.trim(), position: $('[data-k=position]', el).value.trim(), qty: $('[data-k=qty]', el).value.trim(), unit: $('[data-k=unit]', el).value.trim(), note: ($('[data-k=note]', el) || { value: rows[+el.dataset.mrow].note || '' }).value.trim() }));
+    $$('[data-set]').forEach(el => {
+      const s = sets[+el.dataset.set];
+      s.position = $('[data-k=position]', el).value.trim();
+      s.setQty = $('[data-k=setQty]', el).value.trim();
+      s.setUnit = $('[data-k=setUnit]', el).value.trim();
+      s.note = $('[data-k=note]', el).value.trim();
+      $$('[data-part]', el).forEach(pr => { s.parts[+pr.dataset.part].per = $('[data-k=per]', pr).value.trim() || '1'; });
+    });
   };
+  const nParts = () => sets.reduce((n, s) => n + s.parts.length, 0);
+  const pickBtn = (val, attr, ph) => `<button type="button" class="pick-field sm${val ? '' : ' empty'}" ${attr}>${val ? `<b>${esc(val)}</b>` : `<span>${esc(ph)}</span>`}<i>▾</i></button>`;
   let painted = false;
-  const paint = () => { const s = openModal(`<div class="sheet-head"><h3>${isNew ? `確認後存檔（${rows.length} 筆）` : '編輯零件'}</h3><button type="button" class="x" data-close aria-label="關閉">✕</button></div>
-    ${isNew ? '<p class="muted small">我把每一行整理成一筆，哪裡不對直接改。</p>' : ''}
-    <datalist id="machNames">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
-    <div class="mrows">${rows.map((r, i) => `<div class="mrow" data-mrow="${i}">
-      ${r.text && isNew ? `<small class="orig">「${esc(r.text)}」</small>` : ''}
-      <div class="grid4"><label>機種／機台<input data-k="machine" list="machNames" value="${esc(r.machine)}"></label><label>料號<input data-k="partNo" value="${esc(r.partNo || '')}"></label>
-      <label class="span2">品名<input data-k="part" value="${esc(r.part)}"></label>
-      <label>位置<input data-k="position" value="${esc(r.position)}"></label><label class="qty-l">數量<span><input data-k="qty" value="${esc(r.qty)}" inputmode="decimal"><input data-k="unit" value="${esc(r.unit || '')}" placeholder="單位"></span></label></div>
-      <label class="full">備註<input data-k="note" value="${esc(r.note || '')}"></label>
-      ${isNew && rows.length > 1 ? '<button type="button" class="rm" data-rmrow aria-label="刪除這筆">✕</button>' : ''}</div>`).join('')}</div>
-    ${isNew ? '<button type="button" class="add" data-addm>＋ 再加一筆</button>' : ''}
+  const paint = () => { const s = openModal(`<div class="sheet-head"><h3>${isNew ? `確認後存檔（${nParts()} 個料號）` : '編輯'}</h3><button type="button" class="x" data-close aria-label="關閉">✕</button></div>
+    ${isNew ? '<p class="muted small">我把你打的內容整理成下面的欄位，哪裡不對直接改。料號、品名、機種都可以點開列表選。</p>' : ''}
+    ${sets.map((g, si) => `<div class="mset" data-set="${si}">
+      ${isNew && sets.length > 1 ? `<div class="mset-title">第 ${si + 1} 組<button type="button" class="rm" data-rmset="${si}" aria-label="刪除這組">✕</button></div>` : ''}
+      <div class="field"><label>機種／機台</label>${pickBtn(g.machine, `data-pick="machine" data-si="${si}"`, '點這裡選擇機種')}</div>
+      <div class="field two-col"><div><label>使用位置</label><input data-k="position" list="posList" value="${esc(g.position)}" placeholder="例：進料室"></div>
+        <div><label>數量 <small class="muted">這一整組用幾組</small></label><div class="qty-l"><span><input data-k="setQty" value="${esc(g.setQty)}" inputmode="decimal" placeholder="6"><input data-k="setUnit" value="${esc(g.setUnit || '')}" placeholder="組"></span></div></div></div>
+      <div class="field"><label>零件 <small class="muted">${g.parts.length} 個料號</small></label>
+        <div class="plist">${g.parts.map((p, pi) => `<div class="prow" data-part="${pi}">
+          <div class="prow-main">${pickBtn(p.partNo, `data-pick="partNo" data-si="${si}" data-pi="${pi}"`, '料號')}${pickBtn(p.part, `data-pick="part" data-si="${si}" data-pi="${pi}"`, '品名')}</div>
+          <label class="per">每組<input data-k="per" value="${esc(p.per || '1')}" inputmode="decimal"></label>
+          <button type="button" class="rm" data-rmpart="${si}:${pi}" aria-label="刪除這個零件">✕</button></div>`).join('')}</div>
+        <button type="button" class="add" data-addpart="${si}">＋ 零件</button></div>
+      <div class="field"><label>備註</label><input data-k="note" value="${esc(g.note || '')}"></div></div>`).join('')}
+    <datalist id="posList">${[...new Set(Store.mach.map(r => r.position).filter(Boolean))].map(p => `<option value="${esc(p)}">`).join('')}</datalist>
+    ${isNew ? '<button type="button" class="add" data-addset>＋ 再加一組（另一個使用位置）</button>' : ''}
     ${photoEditor(st.photos, st.pending)}
-    ${isNew && rows.length > 1 ? '<p class="muted small">照片會附在這幾筆上。</p>' : ''}
-    <div class="row-btns">${isNew ? '' : '<button type="button" class="danger ghost" data-del>刪除</button>'}<button type="button" class="primary" data-save>💾 儲存</button></div>`, 'wide', painted); painted = true; return s; };
+    <div class="row-btns">${isNew ? '' : '<button type="button" class="danger ghost" data-del>刪除這一組</button>'}<button type="button" class="primary" data-save>💾 儲存</button></div>`, 'wide', painted); painted = true; return s; };
   const s0 = paint();
   bindPhotoEditor(s0, st, () => { collect(); paint(); });
   s0.addEventListener('click', async e => {
-    if (e.target.closest('[data-addm]')) { collect(); const last = rows[rows.length - 1] || {}; rows.push({ id: '', machine: last.machine || '', part: '', position: '', qty: '', unit: '', note: '', photos: [] }); paint(); }
-    const rm = e.target.closest('[data-rmrow]'); if (rm) { collect(); rows.splice(+rm.closest('[data-mrow]').dataset.mrow, 1); paint(); }
+    const pk = e.target.closest('[data-pick]');
+    if (pk) {
+      collect();
+      const g = sets[+pk.dataset.si], kind = pk.dataset.pick;
+      const idx = partIndex();
+      if (kind === 'machine') {
+        const v = await pickFrom({ title: '選擇機種', current: g.machine, placeholder: '搜尋或輸入新機種', newText: v => `＋ 新增機種「${v}」`,
+          items: machines().map(m => ({ v: m.name, sub: `${m.rows.length} 個料號`, icon: '🛠️', sq: true })) });
+        if (v != null) g.machine = v;
+      } else {
+        const p = g.parts[+pk.dataset.pi];
+        if (kind === 'partNo') {
+          const v = await pickFrom({ title: '選擇料號', current: p.partNo, placeholder: '搜尋料號或品名', newText: v => `＋ 新料號「${v}」`,
+            items: Object.entries(idx.byNo).map(([no, x]) => ({ v: no, sub: [...x.names].join('、') + ' · ' + [...x.machines].join('、'), icon: '🏷️', sq: true, hit: p.part && x.names.has(p.part) })).sort((a, b) => (b.hit - a.hit) || a.v.localeCompare(b.v)) });
+          if (v != null) { p.partNo = v; const nm = idx.byNo[v] && [...idx.byNo[v].names]; if (nm && nm.length && !p.part) p.part = nm[0]; }
+        } else {
+          const v = await pickFrom({ title: '選擇品名', current: p.part, placeholder: '搜尋品名或料號', newText: v => `＋ 新品名「${v}」`,
+            items: Object.entries(idx.byName).map(([nm, x]) => ({ v: nm, sub: ([...x.nos].join('、') || '沒有料號') + ' · ' + [...x.machines].join('、'), icon: '🔩', sq: true, hit: p.partNo && x.nos.has(p.partNo) })).sort((a, b) => (b.hit - a.hit) || a.v.localeCompare(b.v, 'zh-Hant')) });
+          if (v != null) { p.part = v; const nos = idx.byName[v] && [...idx.byName[v].nos]; if (nos && nos.length === 1 && !p.partNo) p.partNo = nos[0]; }
+        }
+      }
+      paint(); return;
+    }
+    if (e.target.closest('[data-addpart]')) { collect(); sets[+e.target.closest('[data-addpart]').dataset.addpart].parts.push({ partNo: '', part: '', per: '1' }); paint(); return; }
+    const rp = e.target.closest('[data-rmpart]'); if (rp) { collect(); const [si, pi] = rp.dataset.rmpart.split(':').map(Number); sets[si].parts.splice(pi, 1); paint(); return; }
+    const rs = e.target.closest('[data-rmset]'); if (rs) { collect(); sets.splice(+rs.dataset.rmset, 1); if (!sets.length) closeModal(); else paint(); return; }
+    if (e.target.closest('[data-addset]')) { collect(); const last = sets[sets.length - 1] || {}; sets.push({ machine: last.machine || '', position: '', setQty: '', setUnit: '組', note: '', parts: [{ partNo: '', part: '', per: '1' }] }); paint(); return; }
     if (e.target.closest('[data-del]')) {
-      if (!(await confirmBox(`刪除「${rows[0].part}」這筆？`))) return;
+      if (!(await confirmBox(`刪除「${sets[0].position || '這一組'}」的 ${origIds.length} 個料號？`))) return;
       busy(true, '刪除中…');
-      try { await withAuth(() => Store.del('mach', [rows[0].id])); closeModal(); toast('已刪除'); render(); } catch (err) { toast('刪除失敗：' + err.message); } finally { busy(false); }
+      try { await withAuth(() => Store.del('mach', origIds)); closeModal(); toast('已刪除'); render(); } catch (err) { toast('刪除失敗：' + err.message); } finally { busy(false); }
+      return;
     }
     if (e.target.closest('[data-save]')) {
       collect();
-      rows = rows.filter(r => r.part || r.partNo);
-      if (!rows.length) return toast('至少要填品名或料號');
-      if (rows.some(r => !r.machine)) return toast('請填機種／機台');
+      sets.forEach(g => { g.parts = g.parts.filter(p => p.part || p.partNo); });
+      sets = sets.filter(g => g.parts.length);
+      if (!sets.length) return toast('至少要填一個料號或品名');
+      if (sets.some(g => !g.machine)) return toast('請選擇機種／機台');
       try {
-        const ids = await uploadPhotos(st.pending, 'mach', rows[0].machine);
+        const ids = await uploadPhotos(st.pending, 'mach', sets[0].machine);
         busy(true, '儲存中…');
         const photos = [...st.photos, ...ids];
-        await withAuth(() => Store.save('mach', rows.map(r => ({ id: r.id || '', time: r.time || '', machine: r.machine, partNo: r.partNo || '', part: r.part, position: r.position, qty: r.qty, unit: r.unit, note: r.note || '', text: r.text || '', photos }))));
+        const out = [];
+        sets.forEach(g => {
+          const group = g.group || uid();
+          const setQty = g.setQty ? g.setQty + (g.setUnit || '') : '';
+          g.parts.forEach(p => {
+            const total = parseFloat(g.setQty) ? parseFloat(g.setQty) * (parseFloat(p.per) || 1) : '';
+            out.push({ id: p.id || '', time: p.time || '', machine: g.machine, partNo: p.partNo, part: p.part, position: g.position,
+              qty: total === '' ? '' : String(total), unit: g.parts.length === 1 && (p.per || '1') === '1' ? (g.setUnit || '') : '',
+              note: g.note || '', text: g.text || '', photos, group, per: p.per || '1', setQty });
+          });
+        });
+        await withAuth(() => Store.save('mach', out));
+        // 編輯時拿掉的零件，從資料庫刪掉
+        const gone = origIds.filter(id => !out.some(r => r.id === id));
+        if (gone.length) await withAuth(() => Store.del('mach', gone));
         if (st.removed.length) {
           const stillUsed = new Set(Store.mach.flatMap(r => r.photos || []));
-          const gone = st.removed.filter(id => !stillUsed.has(id));
-          if (gone.length) Api.post({ action: 'trashFiles', fileIds: gone }).catch(() => {});
+          const g2 = st.removed.filter(id => !stillUsed.has(id));
+          if (g2.length) Api.post({ action: 'trashFiles', fileIds: g2 }).catch(() => {});
         }
         closeModal(); if (onSaved) onSaved();
-        toast(`已存 ${rows.length} 筆`);
-        if (route.tab === 'mach' && route.id !== rows[0].machine && isNew) go('mach', rows[0].machine); else render();
+        toast(`已存 ${out.length} 個料號`);
+        if (route.tab === 'mach' && route.id !== sets[0].machine && isNew) go('mach', sets[0].machine); else render();
       } catch (err) { toast('儲存失敗：' + err.message, 4000); }
       finally { busy(false); }
     }
   });
 }
+
 // ═══════════════ 示範模式（還沒設定 Apps Script 時）═══════════════
 function enableDemo() {
   $('#demoBar').classList.remove('hidden');
@@ -667,7 +764,7 @@ function enableDemo() {
     mk('cust', { customer: '永豐鐵工廠', text: '客戶：永豐鐵工廠，地址 台中市西屯區工業一路5號，M20x50L螺絲 30支，軸承6204 4顆', items: [{ key: '地址', value: '台中市西屯區工業一路5號' }, { name: '螺絲', spec: 'M20x50L', qty: '30', unit: '支' }, { name: '軸承', spec: '6204', qty: '4', unit: '顆' }], photos: [] }),
   ];
   Store.docs = [];
-  Store.mach = Parse.parseMachine('A機台 用到 M20x50L螺絲 在主軸底座 總共用到8支\nA機台 用到 軸承6204 在馬達側 2顆\nB機台 用到 M8螺帽 在底座 12顆').map(r => mk('mach', { ...r, note: '', photos: [] }));
+  Store.mach = Parse.parseMachine('A機台 用到 M20x50L螺絲 在主軸底座 總共用到8支\nA機台 用到 軸承6204 在馬達側 2顆\nB機台 用到 M8螺帽 在底座 12顆').map(r => mk('mach', { ...r, partNo: '', note: '', photos: [] }));
   Store.loaded = true;
   Store.saveCache = () => {};
   Api.post = async body => {

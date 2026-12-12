@@ -15,8 +15,8 @@ const SHEETS = {
   docs: { name: '零件文件', keys: ['id', 'name', 'category', 'tags', 'fileId', 'fileName', 'mime', 'size', 'time'],
           headers: ['id', '名稱', '分類', '關鍵字', '檔案ID', '檔名', '類型', '大小', '上傳時間'] },
   // 新欄位一律加在最後面，已經在用的試算表才不會錯位
-  mach: { name: '機台零件', keys: ['id', 'time', 'machine', 'part', 'position', 'qty', 'unit', 'note', 'text', 'photos', 'updated', 'partNo'],
-          headers: ['id', '時間', '機台', '零件', '位置', '數量', '單位', '備註', '原文', '照片', '更新時間', '料號'] },
+  mach: { name: '機台零件', keys: ['id', 'time', 'machine', 'part', 'position', 'qty', 'unit', 'note', 'text', 'photos', 'updated', 'partNo', 'group', 'per', 'setQty'],
+          headers: ['id', '時間', '機台', '零件', '位置', '數量', '單位', '備註', '原文', '照片', '更新時間', '料號', '組別', '每組數量', '組數'] },
 };
 const JSON_KEYS = ['items', 'photos'];
 const MAX_UPLOAD = 25 * 1024 * 1024;

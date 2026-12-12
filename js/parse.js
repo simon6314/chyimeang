@@ -132,39 +132,65 @@
     ['qty', ['數量', '用量', '總數', '個數']],
     ['note', ['備註', '說明']],
   ];
-  const M_LINE = new RegExp('^(' + M_LABELS.flatMap(x => x[1]).sort((a, b) => b.length - a.length).map(s => s.replace('/', '\\/')).join('|') + ')(?:\\s*[:：]\\s*|\\s+|(?=[^\\u3400-\\u9fff]))(.*)$', 'i');
+  const M_LINE = new RegExp('^(' + M_LABELS.flatMap(x => x[1]).sort((a, b) => b.length - a.length).map(s => s.replace('/', '\\/')).join('|') + ')(?:\\s*[:：]\\s*|\\s+|$|(?=[^\\u3400-\\u9fff]))(.*)$', 'i');
   const mKey = label => (M_LABELS.find(x => x[1].some(l => l.toLowerCase() === label.toLowerCase())) || [])[0];
   function looksLikeMachineLines(text) {
     const lines = String(text || '').split('\n').map(l => l.trim()).filter(Boolean);
     return lines.filter(l => M_LINE.test(l)).length >= 2;
   }
-  function parseMachineLines(text, lastMachine) {
-    const rows = [];
-    let cur = null, machine = lastMachine || '', lastKey = '';
-    const start = () => { cur = { machine, partNo: '', part: '', position: '', qty: '', unit: '', note: '', text: '' }; rows.push(cur); };
+  // 「M24螺帽*2」「4CA024BR*2」→ 每組 2 個；「M8*20」前面是數字，是規格不是數量
+  function splitPer(s) {
+    const m = String(s || '').match(/^(.*?[^\d\s*xX×＊])\s*[*xX×＊]\s*(\d{1,2})$/);
+    return m ? { v: clean(m[1]), per: m[2] } : { v: clean(s), per: '' };
+  }
+  // 欄位名稱可以自己一行，下面一行一個值；料號、品名依順序一一對應
+  //   機種 / PF4A / 料號 / 4AA024080 / 4EC0024B / 4CA024BR*2 / 品名 / … / 使用位置 / 進料室 / 數量 / 6組
+  function parseMachineSets(text, lastMachine) {
+    if (!looksLikeMachineLines(text)) {
+      // 舊寫法「A機台 用到 B零件 在C位置 4個」：一行一組，一組一個零件
+      return parseMachine(text, lastMachine).map(r => ({ machine: r.machine, position: r.position, setQty: r.qty, setUnit: r.unit, note: '', text: r.text, parts: [{ partNo: '', part: r.part, per: '1' }] }));
+    }
+    const sets = [];
+    let machine = lastMachine || '', cur = null, key = '', gap = false;
+    const fresh = () => ({ machine: [], partNo: [], part: [], position: [], qty: [], note: [], lines: [] });
+    const finish = () => {
+      if (!cur) return;
+      if (cur.machine.length) machine = cur.machine[cur.machine.length - 1];
+      const n = Math.max(cur.partNo.length, cur.part.length);
+      if (!n) return;
+      const parts = [];
+      for (let i = 0; i < n; i++) {
+        const a = splitPer(cur.partNo[i]), b = splitPer(cur.part[i]);
+        parts.push({ partNo: a.v, part: b.v, per: a.per || b.per || '1' });
+      }
+      let setQty = '', setUnit = '';
+      const q = (cur.qty[0] || '').match(new RegExp('^(\\d+(?:\\.\\d+)?)\\s*(' + UNITS + ')?'));
+      if (q) { setQty = q[1]; setUnit = q[2] || (n > 1 ? '組' : ''); } else if (cur.qty[0]) setQty = cur.qty[0];
+      sets.push({ machine, position: [...new Set(cur.position)].join('、'), setQty, setUnit, note: cur.note.join(' '), text: cur.lines.join('\n'), parts });
+    };
     String(text || '').replace(/\r/g, '').split('\n').forEach(raw => {
       const line = raw.trim();
-      if (!line) { if (cur && (cur.part || cur.partNo)) cur = null; return; }
+      if (!line) { gap = true; key = ''; return; }
       const m = line.match(M_LINE);
-      if (!m) {
-        // 沒有欄位名稱的行：接在備註；還沒開始的標題行（例如「機台零件區」）就略過
-        if (cur && lastKey) cur.note = clean((cur.note ? cur.note + ' ' : '') + line), cur.text += '\n' + line;
+      if (m) {
+        const k = mKey(m[1]);
+        // 同一個欄位又出現（或空行之後又開始寫）→ 下一組
+        if (cur && ((cur[k].length && k !== key && k !== 'note') || (gap && (cur.partNo.length || cur.part.length)))) { finish(); cur = null; }
+        if (!cur) cur = fresh();
+        key = k; gap = false;
+        const v = clean(m[2]);
+        if (v) cur[k].push(v);
+        cur.lines.push(line);
         return;
       }
-      const key = mKey(m[1]); let val = clean(m[2]);
-      if (cur && key !== 'note' && cur[key] && key !== 'machine') start();
-      if (!cur) start();
-      if (key === 'machine') { machine = val; cur.machine = val; }
-      else if (key === 'qty') { const q = val.match(new RegExp('^(\\d+(?:\\.\\d+)?)\\s*(' + UNITS + ')?')); if (q) { cur.qty = q[1]; cur.unit = q[2] || ''; } else cur.qty = val; }
-      else cur[key] = key === 'note' && cur.note ? cur.note + ' ' + val : val;
-      cur.text += (cur.text ? '\n' : '') + line;
-      lastKey = key;
+      // 沒有欄位名稱：算是上一個欄位的下一個值；最前面的標題行（例如「機台零件區」）略過
+      if (cur && key) { cur[key].push(line); cur.lines.push(line); }
     });
-    return rows.filter(r => r.part || r.partNo);
+    finish();
+    return sets;
   }
 
   function parseMachine(text, lastMachine) {
-    if (looksLikeMachineLines(text)) return parseMachineLines(text, lastMachine);
     const lines = String(text || '').replace(/\r/g, '').split(/[\n；;。]+/).map(clean).filter(Boolean);
     const rows = [];
     let machine = lastMachine || '';
@@ -191,6 +217,6 @@
     return rows;
   }
 
-  const api = { parseCustomer, parseMachine, splitNameSpec, takeQty, parseDate, EVENT_LABELS };
+  const api = { parseCustomer, parseMachine, parseMachineSets, splitNameSpec, takeQty, parseDate, EVENT_LABELS };
   if (typeof module !== 'undefined') module.exports = api; else root.Parse = api;
 })(this);

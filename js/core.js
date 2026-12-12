@@ -36,13 +36,13 @@ const Api = {
 
 // ── 資料（全部載到瀏覽器，搜尋在手機上直接做，很快）──
 const Store = {
-  cust: [], docs: [], mach: [],
+  cust: [], docs: [], mach: [], todo: [],
   loaded: false,
-  loadCache() { const c = lsGet(CACHE_KEY, null); if (c) { Object.assign(this, { cust: c.cust || [], docs: c.docs || [], mach: c.mach || [] }); this.loaded = true; } },
-  saveCache() { lsSet(CACHE_KEY, { cust: this.cust, docs: this.docs, mach: this.mach, at: Date.now() }); },
+  loadCache() { const c = lsGet(CACHE_KEY, null); if (c) { Object.assign(this, { cust: c.cust || [], docs: c.docs || [], mach: c.mach || [], todo: c.todo || [] }); this.loaded = true; } },
+  saveCache() { lsSet(CACHE_KEY, { cust: this.cust, docs: this.docs, mach: this.mach, todo: this.todo, at: Date.now() }); },
   async refresh() {
     const d = await Api.get({ action: 'list' });
-    this.cust = d.cust || []; this.docs = d.docs || []; this.mach = d.mach || [];
+    this.cust = d.cust || []; this.docs = d.docs || []; this.mach = d.mach || []; this.todo = d.todo || [];
     this.loaded = true; this.saveCache();
   },
   upsert(kind, rows) {

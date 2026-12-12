@@ -104,19 +104,20 @@ document.addEventListener('click', e => {
 function parseHash() {
   const h = decodeURIComponent(location.hash.slice(1));
   const [tab, ...rest] = h.split('/');
-  return { tab: ['search', 'cust', 'docs', 'mach'].includes(tab) ? tab : 'search', id: rest.join('/') };
+  return { tab: ['search', 'cust', 'docs', 'mach', 'todo'].includes(tab) ? tab : 'search', id: rest.join('/') };
 }
 function go(tab, id = '') { location.hash = '#' + tab + (id ? '/' + encodeURIComponent(id) : ''); }
 window.addEventListener('hashchange', () => { if (!$('#modal').classList.contains('hidden')) closeModal(); closeLightbox(); route = parseHash(); render(); window.scrollTo(0, 0); });
 function render() {
   route = parseHash();
-  ['search', 'cust', 'docs', 'mach'].forEach(t => $('#v-' + t).classList.toggle('hidden', t !== route.tab));
+  ['search', 'cust', 'docs', 'mach', 'todo'].forEach(t => $('#v-' + t).classList.toggle('hidden', t !== route.tab));
   $$('[data-tab]').forEach(a => a.classList.toggle('on', a.dataset.tab === route.tab));
   document.body.dataset.tab = route.tab;
   if (route.tab === 'search') renderSearch();
   if (route.tab === 'cust') renderCust();
   if (route.tab === 'docs') renderDocs();
   if (route.tab === 'mach') renderMach();
+  if (route.tab === 'todo') renderTodo();
 }
 
 // ═══════════════ 全域搜尋 ═══════════════
@@ -824,6 +825,75 @@ function editMach(sets, newFiles = [], onSaved, isNew) {
   });
 }
 
+// ═══════════════ 4. 待辦事項（自己的備忘錄，跟其他頁面無關）═══════════════
+let todoView = 'open';
+const isDone = t => t.done === true || t.done === 'TRUE' || t.done === 'true';
+function renderTodo() {
+  const pane = $('#todoPane');
+  const open = Store.todo.filter(t => !isDone(t)).sort((a, b) => String(b.time).localeCompare(String(a.time)) || String(b.id).localeCompare(String(a.id)));
+  const done = Store.todo.filter(isDone).sort((a, b) => String(b.doneAt || b.updated).localeCompare(String(a.doneAt || a.updated)));
+  const list = todoView === 'open' ? open : todoView === 'done' ? done : [...open, ...done];
+  pane.innerHTML = `<div class="pane-head"><h2>✅ 待辦事項</h2><span class="muted">未完成 ${open.length} · 已完成 ${done.length}</span></div>
+    <form class="todo-add" id="todoForm"><textarea id="todoText" rows="1" placeholder="新增待辦事項…"></textarea><button type="submit" class="primary">＋ 新增</button></form>
+    <div class="scope wrap" id="todoTabs">
+      <button type="button" data-tv="open" class="${todoView === 'open' ? 'on' : ''}">⏳ 未完成 ${open.length}</button>
+      <button type="button" data-tv="done" class="${todoView === 'done' ? 'on' : ''}">✔️ 已完成 ${done.length}</button>
+      <button type="button" data-tv="all" class="${todoView === 'all' ? 'on' : ''}">全部 ${Store.todo.length}</button>
+    </div>
+    ${list.length ? `<div class="todos">${list.map(t => `<div class="todo${isDone(t) ? ' done' : ''}" data-todo="${esc(t.id)}">
+      <button type="button" class="tick" data-tick aria-label="${isDone(t) ? '改成未完成' : '標成已完成'}">${isDone(t) ? '✓' : ''}</button>
+      <div class="todo-body" data-edit-todo><p>${esc(t.text)}</p><small class="muted">${isDone(t) ? `✔️ 完成於 ${fmtDate(t.doneAt || t.updated)}` : `建立於 ${fmtDate(t.time)}`}</small></div>
+    </div>`).join('')}</div>`
+      : `<div class="empty">${todoView === 'done' ? '還沒有完成的事項' : todoView === 'open' ? (done.length ? '🎉 全部都完成了！' : '<b>還沒有待辦事項</b><br>在上面輸入要做的事，按「新增」。') : '還沒有待辦事項'}</div>`}`;
+  const ta = $('#todoText');
+  ta.addEventListener('input', () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 140) + 'px'; });
+  ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(hover: hover)').matches) { e.preventDefault(); $('#todoForm').requestSubmit(); } });
+  $('#todoForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const text = ta.value.trim(); if (!text) return ta.focus();
+    const row = { id: uid(), time: nowIso(), text, done: false, doneAt: '' };
+    Store.upsert('todo', [row]); todoView = todoView === 'done' ? 'open' : todoView; renderTodo(); $('#todoText').focus();
+    try { await withAuth(() => Store.save('todo', [row])); } catch (err) { toast('儲存失敗：' + err.message, 4000); }
+  });
+}
+$('#todoPane').addEventListener('click', async e => {
+  const tv = e.target.closest('[data-tv]'); if (tv) { todoView = tv.dataset.tv; renderTodo(); return; }
+  const item = e.target.closest('[data-todo]'); if (!item) return;
+  const t = Store.todo.find(x => x.id === item.dataset.todo); if (!t) return;
+  if (e.target.closest('[data-tick]')) {
+    // 先在畫面上打勾，再背景存檔，手感比較快
+    const row = { ...t, done: !isDone(t), doneAt: isDone(t) ? '' : nowIso() };
+    item.classList.toggle('done', row.done); item.classList.add('pop');
+    Store.upsert('todo', [row]);
+    setTimeout(renderTodo, 350);
+    if (row.done) toast('✔️ 已完成');
+    try { await withAuth(() => Store.save('todo', [row])); } catch (err) { toast('儲存失敗：' + err.message, 4000); }
+    return;
+  }
+  if (e.target.closest('[data-edit-todo]')) editTodo(t);
+});
+function editTodo(t) {
+  const s = openModal(`<div class="sheet-head"><h3>編輯待辦</h3><button type="button" class="x" data-close aria-label="關閉">✕</button></div>
+    <div class="field"><textarea id="tdText" rows="4">${esc(t.text)}</textarea></div>
+    <label class="chk"><input type="checkbox" id="tdDone" ${isDone(t) ? 'checked' : ''}> 已完成</label>
+    <p class="muted small">建立於 ${fmtDate(t.time)}${isDone(t) ? ` · 完成於 ${fmtDate(t.doneAt)}` : ''}</p>
+    <div class="row-btns"><button type="button" class="danger ghost" data-del>刪除</button><button type="button" class="primary" data-save>💾 儲存</button></div>`);
+  s.addEventListener('click', async e => {
+    if (e.target.closest('[data-del]')) {
+      if (!(await confirmBox('刪除這個待辦事項？'))) return;
+      busy(true, '刪除中…');
+      try { await withAuth(() => Store.del('todo', [t.id])); closeModal(); renderTodo(); } catch (err) { toast('刪除失敗：' + err.message); } finally { busy(false); }
+    }
+    if (e.target.closest('[data-save]')) {
+      const text = $('#tdText').value.trim(); if (!text) return toast('內容不能空白');
+      const done = $('#tdDone').checked;
+      const row = { ...t, text, done, doneAt: done ? (isDone(t) ? t.doneAt : nowIso()) : '' };
+      busy(true, '儲存中…');
+      try { await withAuth(() => Store.save('todo', [row])); closeModal(); renderTodo(); } catch (err) { toast('儲存失敗：' + err.message); } finally { busy(false); }
+    }
+  });
+}
+
 // ═══════════════ 示範模式（還沒設定 Apps Script 時）═══════════════
 function enableDemo() {
   $('#demoBar').classList.remove('hidden');
@@ -834,6 +904,7 @@ function enableDemo() {
     mk('cust', { customer: '永豐鐵工廠', text: '客戶：永豐鐵工廠，地址 台中市西屯區工業一路5號，M20x50L螺絲 30支，軸承6204 4顆', items: [{ key: '地址', value: '台中市西屯區工業一路5號' }, { name: '螺絲', spec: 'M20x50L', qty: '30', unit: '支' }, { name: '軸承', spec: '6204', qty: '4', unit: '顆' }], photos: [] }),
   ];
   Store.docs = [];
+  Store.todo = [mk('todo', { text: '跟雄祥確認配重銷尺寸', done: false, doneAt: '' }), mk('todo', { text: '訂 M24 螺帽 50 顆', done: true, doneAt: nowIso() })];
   Store.mach = Parse.parseMachine('A機台 用到 M20x50L螺絲 在主軸底座 總共用到8支\nA機台 用到 軸承6204 在馬達側 2顆\nB機台 用到 M8螺帽 在底座 12顆').map(r => mk('mach', { ...r, partNo: '', note: '', photos: [] }));
   Store.loaded = true;
   Store.saveCache = () => {};
@@ -843,7 +914,7 @@ function enableDemo() {
     if (body.action === 'save') return body.rows.map(r => ({ ...r, id: r.id || uid(), time: r.time || nowIso(), updated: nowIso() }));
     return true;
   };
-  Api.get = async p => { if (p.action === 'img') { const c = imgCache[p.id]; if (!c) throw new Error('沒有圖'); const [h, d] = c.split(','); return { mime: h.slice(5, -7), data: d }; } return { cust: Store.cust, docs: Store.docs, mach: Store.mach }; };
+  Api.get = async p => { if (p.action === 'img') { const c = imgCache[p.id]; if (!c) throw new Error('沒有圖'); const [h, d] = c.split(','); return { mime: h.slice(5, -7), data: d }; } return { cust: Store.cust, docs: Store.docs, mach: Store.mach, todo: Store.todo }; };
 }
 
 // ── 開始 ──

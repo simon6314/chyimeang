@@ -17,6 +17,8 @@ const SHEETS = {
   // 新欄位一律加在最後面，已經在用的試算表才不會錯位
   mach: { name: '機台零件', keys: ['id', 'time', 'machine', 'part', 'position', 'qty', 'unit', 'note', 'text', 'photos', 'updated', 'partNo', 'group', 'per', 'setQty'],
           headers: ['id', '時間', '機台', '零件', '位置', '數量', '單位', '備註', '原文', '照片', '更新時間', '料號', '組別', '每組數量', '組數'] },
+  todo: { name: '待辦事項', keys: ['id', 'time', 'text', 'done', 'doneAt', 'updated'],
+          headers: ['id', '建立時間', '內容', '已完成', '完成時間', '更新時間'] },
 };
 const JSON_KEYS = ['items', 'photos'];
 const MAX_UPLOAD = 25 * 1024 * 1024;
@@ -94,7 +96,7 @@ function readAll(kind) {
   }).filter(o => o.id);
 }
 function listAll() {
-  return { cust: readAll('cust'), docs: readAll('docs'), mach: readAll('mach') };
+  return { cust: readAll('cust'), docs: readAll('docs'), mach: readAll('mach'), todo: readAll('todo') };
 }
 function saveRows(kind, rows) {
   const def = SHEETS[kind], sh = sheetOf(kind);

@@ -7,7 +7,7 @@
   <title>零件資料庫</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/style.css?v=10">
+  <link rel="stylesheet" href="css/style.css?v=12">
 </head>
 <body>
   <header class="top">
@@ -17,6 +17,7 @@
       <a href="#cust" data-tab="cust">👥 客戶紀錄</a>
       <a href="#docs" data-tab="docs">📄 零件文件</a>
       <a href="#mach" data-tab="mach">🛠️ 機台零件</a>
+      <a href="#todo" data-tab="todo">✅ 待辦</a>
     </nav>
     <button type="button" class="sync" id="syncBtn" title="重新同步"><i class="dot"></i><span id="syncText">讀取中</span></button>
   </header>
@@ -57,6 +58,11 @@
       <div class="pane" id="docsPane"></div>
     </section>
 
+    <!-- 4. 待辦事項 -->
+    <section class="view hidden" id="v-todo">
+      <div class="pane" id="todoPane"></div>
+    </section>
+
     <!-- 3. 機台零件 -->
     <section class="view hidden" id="v-mach">
       <div class="pane" id="machPane"></div>
@@ -69,6 +75,7 @@
     <a href="#cust" data-tab="cust"><i>👥</i>客戶</a>
     <a href="#docs" data-tab="docs"><i>📄</i>文件</a>
     <a href="#mach" data-tab="mach"><i>🛠️</i>機台</a>
+    <a href="#todo" data-tab="todo"><i>✅</i>待辦</a>
   </nav>
 
   <div class="modal hidden" id="modal" role="dialog" aria-modal="true">
@@ -81,7 +88,7 @@
 
   <script src="js/config.js?v=2"></script>
   <script src="js/parse.js?v=8"></script>
-  <script src="js/core.js?v=8"></script>
-  <script src="js/app.js?v=11"></script>
+  <script src="js/core.js?v=12"></script>
+  <script src="js/app.js?v=13"></script>
 </body>
 </html>

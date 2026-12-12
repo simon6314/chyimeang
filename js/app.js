@@ -581,6 +581,36 @@ function machGroups(rows) {
   }).sort((a, b) => String(a.position).localeCompare(String(b.position), 'zh-Hant', { numeric: true }));
 }
 const perOf = r => r.group ? (r.per || '1') : '1';
+// 同一台機台、同一個使用位置的全部合在一張卡片看（不管是分幾次輸入的）
+const splitQty = q => { const m = String(q || '').match(/^\s*(\d+(?:\.\d+)?)\s*(.*)$/); return m ? { n: m[1], u: m[2].trim() } : { n: '', u: String(q || '') }; };
+function positionCards(rows) {
+  const map = {};
+  rows.forEach(r => { const k = norm(r.position) || '__none'; (map[k] || (map[k] = [])).push(r); });
+  return Object.values(map).map(rs => {
+    rs.sort((a, b) => String(a.time).localeCompare(String(b.time)));
+    // 這個位置的組數：用最多零件共用的那個
+    const own = r => r.group ? (r.setQty || '') : [r.qty, r.unit].filter(Boolean).join('');
+    // 挑一個組數，讓最多零件的總數剛好是它的倍數（例如 6、6、12 → 6 組）
+    const cands = [...new Set(rs.map(own).filter(q => parseFloat(q)))];
+    const fit = q => { const n = parseFloat(q); return rs.filter(r => r.group ? parseFloat(r.setQty) === n : (parseFloat(r.qty) || 0) % n === 0 && parseFloat(r.qty)).length; };
+    const setQty = cands.sort((a, b) => fit(b) - fit(a) || (/[^\d.\s]/.test(b) - /[^\d.\s]/.test(a)) || parseFloat(a) - parseFloat(b))[0] || '';
+    const sn = parseFloat(setQty) || 0;
+    const items = rs.map(r => {
+      let per, rowSet;
+      if (r.group) { per = r.per || '1'; rowSet = r.setQty || ''; }
+      else {
+        // 舊資料只有總數：除得盡就換算成每組幾個
+        const q = parseFloat(r.qty) || 0;
+        if (sn && q && q % sn === 0) { per = String(q / sn); rowSet = setQty; } else { per = '1'; rowSet = own(r); }
+      }
+      const rn = parseFloat(rowSet) || 0;
+      return { r, per, rowSet, total: rn ? rn * (parseFloat(per) || 1) : (parseFloat(r.qty) || '') };
+    });
+    const mixed = items.some(it => parseFloat(it.rowSet) !== parseFloat(setQty));
+    return { rows: rs, items, setQty, mixed, position: rs[0].position, machine: rs[0].machine,
+      note: [...new Set(rs.map(r => r.note).filter(Boolean))].join('；'), photos: [...new Set(rs.flatMap(r => r.photos || []))] };
+  }).sort((a, b) => String(a.position).localeCompare(String(b.position), 'zh-Hant', { numeric: true }));
+}
 function totalOf(r, setQty) {
   const n = parseFloat(setQty), p = parseFloat(perOf(r)) || 1;
   return n ? n * p : '';
@@ -595,7 +625,7 @@ function renderMach() {
       <div class="filter"><input type="search" id="machFilter" placeholder="篩選機種、品名、料號…" value="${esc(machFilter)}"></div>
       ${shown.length ? `<div class="cards">${shown.map(m => {
         const photos = new Set(m.rows.flatMap(r => r.photos || [])).size;
-        const groups = machGroups(m.rows).length;
+        const groups = positionCards(m.rows).length;
         return `<a class="card mach-card" href="#mach/${encodeURIComponent(m.name)}"><div class="avatar sq">🛠️</div>
           <div class="cc-main"><b>${highlight(m.name, machFilter)}</b><small class="muted">${groups} 個使用位置 · ${m.rows.length} 個料號${photos ? ` · 📷 ${photos}` : ''} · ${fmtDay(m.last)}</small>
           <div class="chips">${m.rows.slice(0, 4).map(r => `<span class="chip">${highlight(r.part || r.partNo, machFilter)}</span>`).join('')}${m.rows.length > 4 ? `<span class="chip more">+${m.rows.length - 4}</span>` : ''}</div></div></a>`;
@@ -604,27 +634,31 @@ function renderMach() {
     f.addEventListener('input', () => { machFilter = f.value; const pos = f.selectionStart; renderMach(); const nf = $('#machFilter'); nf.focus(); nf.setSelectionRange(pos, pos); });
   } else {
     const rows = Store.mach.filter(r => (r.machine || '（未填機台）') === name);
-    const groups = machGroups(rows);
+    const cards = positionCards(rows);
+    machCards = cards;
     const photos = [...new Set(rows.flatMap(r => r.photos || []))];
     pane.innerHTML = `<div class="pane-head"><a class="back" href="#mach">‹ 機台列表</a></div>
-      <div class="profile"><div class="avatar lg sq">🛠️</div><div><h2>${esc(name)}</h2><small class="muted">${groups.length} 個使用位置 · ${rows.length} 個料號</small></div></div>
+      <div class="profile"><div class="avatar lg sq">🛠️</div><div><h2>${esc(name)}</h2><small class="muted">${cards.length} 個使用位置 · ${rows.length} 個料號</small></div></div>
       <div class="filter"><input type="search" id="machRowFilter" placeholder="在這台機台裡找品名、料號、位置…"></div>
-      <div class="sets">${groups.map(g => `<div class="box set" data-group="${esc(g.key)}" data-s="${esc(norm(g.position + g.note + g.rows.map(r => r.part + (r.partNo || '')).join('')))}">
-        <div class="set-head"><b>📍 ${esc(g.position || '（未填位置）')}</b>${g.setQty ? `<span class="qty">${esc(g.setQty)}</span>` : ''}<button type="button" class="link" data-editg="${esc(g.key)}">編輯</button></div>
-        <div class="tbl-wrap"><table class="tbl"><thead><tr><th>料號</th><th>品名</th><th>${g.rows.length > 1 ? '每組' : ''}</th><th>合計</th></tr></thead><tbody>
-        ${g.rows.map(r => { const t = totalOf(r, g.setQty); return `<tr data-editg="${esc(g.key)}"><td class="pn">${esc(r.partNo || '—')}</td><td><b>${esc(r.part)}</b></td><td class="num">${g.rows.length > 1 || perOf(r) !== '1' ? '×' + esc(perOf(r)) : ''}</td><td class="num">${t !== '' ? esc(t) : ''}</td></tr>`; }).join('')}
+      <div class="sets">${cards.map((c, ci) => `<div class="box set" data-s="${esc(norm(c.position + c.note + c.rows.map(r => r.part + (r.partNo || '')).join('')))}">
+        <div class="set-head"><b>📍 ${esc(c.position || '（未填位置）')}</b>${c.setQty && !c.mixed ? `<span class="qty">${esc(c.setQty)}</span>` : ''}<button type="button" class="link" data-editpos="${ci}">編輯</button></div>
+        <div class="tbl-wrap"><table class="tbl"><thead><tr><th>料號</th><th>品名</th><th>每組</th>${c.mixed ? '<th>組數</th>' : ''}<th>合計</th></tr></thead><tbody>
+        ${c.items.map(it => `<tr data-editpos="${ci}"><td class="pn">${esc(it.r.partNo || '—')}</td><td><b>${esc(it.r.part)}</b></td><td class="num">×${esc(it.per)}</td>${c.mixed ? `<td>${esc(it.rowSet)}</td>` : ''}<td class="num">${it.total !== '' ? esc(it.total) : ''}</td></tr>`).join('')}
         </tbody></table></div>
-        ${g.note ? `<p class="muted small">${esc(g.note)}</p>` : ''}${photoStrip(g.photos, 200)}</div>`).join('')}</div>
+        ${c.note ? `<p class="muted small">${esc(c.note)}</p>` : ''}${photoStrip(c.photos, 200)}</div>`).join('')}</div>
       ${photos.length > 1 ? `<div class="box"><h3>所有照片 <small>${photos.length}</small></h3>${photoStrip(photos, 300)}</div>` : ''}`;
     $('#machRowFilter').addEventListener('input', e => { const t = tokenize(e.target.value); $$('.set[data-s]').forEach(el => { el.hidden = t.length && !t.every(x => el.dataset.s.includes(x)); }); });
   }
 }
+let machCards = [];
 $('#machPane').addEventListener('click', e => {
   if (e.target.closest('[data-zoom]')) return;
-  const g = e.target.closest('[data-editg]'); if (!g) return;
-  const rows = Store.mach.filter(r => groupKey(r) === g.dataset.editg);
-  const gg = machGroups(rows)[0];
-  editMach([{ group: gg.key, machine: gg.machine, position: gg.position, setQty: parseFloat(gg.setQty) ? String(parseFloat(gg.setQty)) : gg.setQty, setUnit: (String(gg.setQty).match(/[^\d.\s]+$/) || [''])[0], note: gg.note, text: rows[0].text, photos: gg.photos, parts: rows.map(r => ({ id: r.id, time: r.time, partNo: r.partNo || '', part: r.part, per: perOf(r) })) }], [], null, false);
+  const el = e.target.closest('[data-editpos]'); if (!el) return;
+  const c = machCards[+el.dataset.editpos]; if (!c) return;
+  // 編輯時把這個位置的全部零件合成一組（之後存檔就是同一組）
+  const q = splitQty(c.setQty);
+  editMach([{ group: (c.rows.find(r => r.group) || {}).group || '', machine: c.machine, position: c.position, setQty: q.n, setUnit: q.u || (c.rows.length > 1 ? '組' : ''), note: c.note, text: c.rows[0].text, photos: c.photos,
+    parts: c.items.map(it => ({ id: it.r.id, time: it.r.time, partNo: it.r.partNo || '', part: it.r.part, per: it.per, keepSet: c.mixed && parseFloat(it.rowSet) !== parseFloat(c.setQty) ? it.rowSet : '' })) }], [], null, false);
 });
 composer($('#machComposer'), {
   placeholder: '機種 PF4A／料號 4AA024080／品名 M24*80L螺絲／使用位置 進料室／數量 6組（一行一欄）',
@@ -671,7 +705,7 @@ function editMach(sets, newFiles = [], onSaved, isNew) {
       <div class="field"><label>零件 <small class="muted">${g.parts.length} 個料號</small></label>
         <div class="plist">${g.parts.map((p, pi) => `<div class="prow" data-part="${pi}">
           <div class="prow-main">${pickBtn(p.partNo, `data-pick="partNo" data-si="${si}" data-pi="${pi}"`, '料號')}${pickBtn(p.part, `data-pick="part" data-si="${si}" data-pi="${pi}"`, '品名')}</div>
-          <label class="per">每組<input data-k="per" value="${esc(p.per || '1')}" inputmode="decimal"></label>
+          <label class="per">每組<input data-k="per" value="${esc(p.per || '1')}" inputmode="decimal">${p.keepSet ? `<small>${esc(p.keepSet)}</small>` : ''}</label>
           <button type="button" class="rm" data-rmpart="${si}:${pi}" aria-label="刪除這個零件">✕</button></div>`).join('')}</div>
         <button type="button" class="add" data-addpart="${si}">＋ 零件</button></div>
       <div class="field"><label>備註</label><input data-k="note" value="${esc(g.note || '')}"></div></div>`).join('')}
@@ -730,10 +764,12 @@ function editMach(sets, newFiles = [], onSaved, isNew) {
           const group = g.group || uid();
           const setQty = g.setQty ? g.setQty + (g.setUnit || '') : '';
           g.parts.forEach(p => {
-            const total = parseFloat(g.setQty) ? parseFloat(g.setQty) * (parseFloat(p.per) || 1) : '';
+            // 組數跟這個位置不一樣的零件（例如另外補的），保留它自己的組數
+            const ownSet = p.keepSet || setQty;
+            const total = parseFloat(ownSet) ? parseFloat(ownSet) * (parseFloat(p.per) || 1) : '';
             out.push({ id: p.id || '', time: p.time || '', machine: g.machine, partNo: p.partNo, part: p.part, position: g.position,
               qty: total === '' ? '' : String(total), unit: g.parts.length === 1 && (p.per || '1') === '1' ? (g.setUnit || '') : '',
-              note: g.note || '', text: g.text || '', photos, group, per: p.per || '1', setQty });
+              note: g.note || '', text: g.text || '', photos, group, per: p.per || '1', setQty: ownSet });
           });
         });
         await withAuth(() => Store.save('mach', out));

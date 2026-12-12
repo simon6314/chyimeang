@@ -307,3 +307,6 @@ body[data-tab=cust] main { padding-bottom: calc(var(--tab-h) + 140px + env(safe-
 .orig-d summary { cursor: pointer; color: var(--muted); font-size: 12.5px; }
 .orig-d p { color: var(--ink2); font-size: 13px; white-space: pre-wrap; }
 .hit-text { white-space: pre-line; }
+.grid4 .span2 { grid-column: 1 / -1; }
+.pn { color: var(--main2); font-size: 12px; font-family: ui-monospace, Menlo, monospace; }
+@media (min-width: 760px) { .grid4 .span2 { grid-column: span 2; } }

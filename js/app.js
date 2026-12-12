@@ -149,8 +149,8 @@ function docHit(d, q) {
 }
 function machHit(m, q) {
   return `<a class="hit" href="#mach/${encodeURIComponent(m.machine)}">
-    <div class="hit-top"><b>${highlight(m.part, q)}</b>${m.qty ? `<span class="qty">× ${esc(m.qty)}${esc(m.unit || '')}</span>` : ''}</div>
-    <small class="muted">🛠️ ${highlight(m.machine || '（未填機台）', q)}${m.position ? ' · 📍 ' + highlight(m.position, q) : ''}${m.photos && m.photos.length ? ' · 📷 ' + m.photos.length : ''}</small></a>`;
+    <div class="hit-top"><b>${highlight(m.part || m.partNo, q)}</b>${m.qty ? `<span class="qty">× ${esc(m.qty)}${esc(m.unit || '')}</span>` : ''}</div>
+    <small class="muted">🛠️ ${highlight(m.machine || '（未填機台）', q)}${m.partNo ? ' · 🏷️ ' + highlight(m.partNo, q) : ''}${m.position ? ' · 📍 ' + highlight(m.position, q) : ''}${m.photos && m.photos.length ? ' · 📷 ' + m.photos.length : ''}</small></a>`;
 }
 function renderSearch() {
   const q = qInput.value.trim();
@@ -583,10 +583,10 @@ function renderMach() {
     const rows = Store.mach.filter(r => (r.machine || '（未填機台）') === name).sort((a, b) => String(a.position).localeCompare(String(b.position), 'zh-Hant') || String(a.part).localeCompare(String(b.part), 'zh-Hant'));
     const photos = [...new Set(rows.flatMap(r => r.photos || []))];
     pane.innerHTML = `<div class="pane-head"><a class="back" href="#mach">‹ 機台列表</a></div>
-      <div class="profile"><div class="avatar lg sq">🛠️</div><div><h2>${esc(name)}</h2><small class="muted">${rows.length} 種零件 · 共 ${rows.reduce((n, r) => n + (parseFloat(r.qty) || 0), 0)} 個</small></div></div>
+      <div class="profile"><div class="avatar lg sq">🛠️</div><div><h2>${esc(name)}</h2><small class="muted">${rows.length} 種零件${rows.some(r => parseFloat(r.qty)) ? ` · 共 ${rows.reduce((n, r) => n + (parseFloat(r.qty) || 0), 0)} 個` : ''}</small></div></div>
       <div class="filter"><input type="search" id="machRowFilter" placeholder="在這台機台裡找零件…"></div>
-      <div class="box"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>零件</th><th>位置</th><th>數量</th><th></th></tr></thead><tbody id="machRows">
-        ${rows.map(r => `<tr data-row="${esc(r.id)}" data-s="${esc(norm(r.part + r.position + r.note))}"><td><b>${esc(r.part)}</b>${r.note ? `<br><small class="muted">${esc(r.note)}</small>` : ''}</td><td>${esc(r.position)}</td><td class="num">${esc(r.qty)}${esc(r.unit || '')}</td><td>${r.photos && r.photos.length ? `📷${r.photos.length}` : ''}</td></tr>`).join('')}
+      <div class="box"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>品名</th><th>位置</th><th>數量</th><th></th></tr></thead><tbody id="machRows">
+        ${rows.map(r => `<tr data-row="${esc(r.id)}" data-s="${esc(norm(r.part + (r.partNo || '') + r.position + r.note))}"><td><b>${esc(r.part)}</b>${r.partNo ? `<br><small class="pn">料號 ${esc(r.partNo)}</small>` : ''}${r.note ? `<br><small class="muted">${esc(r.note)}</small>` : ''}</td><td>${esc(r.position)}</td><td class="num">${esc(r.qty)}${esc(r.unit || '')}</td><td>${r.photos && r.photos.length ? `📷${r.photos.length}` : ''}</td></tr>`).join('')}
       </tbody></table></div><p class="muted small">點一列可以看照片、修改或刪除。</p></div>
       ${photos.length ? `<div class="box"><h3>照片 <small>${photos.length}</small></h3>${photoStrip(photos, 300)}</div>` : ''}`;
     $('#machRowFilter').addEventListener('input', e => { const t = tokenize(e.target.value); $$('#machRows tr').forEach(tr => { tr.hidden = t.length && !t.every(x => tr.dataset.s.includes(x)); }); });
@@ -594,11 +594,11 @@ function renderMach() {
 }
 $('#machPane').addEventListener('click', e => { const tr = e.target.closest('[data-row]'); if (tr) editMach([Store.mach.find(r => r.id === tr.dataset.row)], [], null, false); });
 composer($('#machComposer'), {
-  placeholder: '例：A機台 用到 M20x50L螺絲 在主軸底座 總共用到8支（一行一筆）',
+  placeholder: '機種 PF4A／料號 4AA024080／品名 M24*80L螺絲／使用位置 進料室（一行一欄）',
   onSend: (text, files, reset) => {
     const lastMachine = route.tab === 'mach' ? route.id : '';
     let rows = Parse.parseMachine(text, lastMachine);
-    if (!rows.length) rows = [{ machine: lastMachine, part: '', position: '', qty: '', unit: '', text }];
+    if (!rows.length) rows = [{ machine: lastMachine, partNo: '', part: '', position: '', qty: '', unit: '', text }];
     editMach(rows.map(r => ({ id: '', note: '', photos: [], ...r })), files, reset, true);
   },
 });
@@ -607,7 +607,7 @@ function editMach(rows, newFiles = [], onSaved, isNew) {
   const st = { photos: isNew ? [] : (rows[0].photos || []).slice(), pending: newFiles.slice(), removed: [] };
   const names = machines().map(m => m.name);
   const collect = () => {
-    rows = $$('[data-mrow]').map((el, i) => ({ ...rows[+el.dataset.mrow], machine: $('[data-k=machine]', el).value.trim(), part: $('[data-k=part]', el).value.trim(), position: $('[data-k=position]', el).value.trim(), qty: $('[data-k=qty]', el).value.trim(), unit: $('[data-k=unit]', el).value.trim(), note: ($('[data-k=note]', el) || { value: rows[+el.dataset.mrow].note || '' }).value.trim() }));
+    rows = $$('[data-mrow]').map((el, i) => ({ ...rows[+el.dataset.mrow], machine: $('[data-k=machine]', el).value.trim(), partNo: $('[data-k=partNo]', el).value.trim(), part: $('[data-k=part]', el).value.trim(), position: $('[data-k=position]', el).value.trim(), qty: $('[data-k=qty]', el).value.trim(), unit: $('[data-k=unit]', el).value.trim(), note: ($('[data-k=note]', el) || { value: rows[+el.dataset.mrow].note || '' }).value.trim() }));
   };
   let painted = false;
   const paint = () => { const s = openModal(`<div class="sheet-head"><h3>${isNew ? `確認後存檔（${rows.length} 筆）` : '編輯零件'}</h3><button type="button" class="x" data-close aria-label="關閉">✕</button></div>
@@ -615,9 +615,10 @@ function editMach(rows, newFiles = [], onSaved, isNew) {
     <datalist id="machNames">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
     <div class="mrows">${rows.map((r, i) => `<div class="mrow" data-mrow="${i}">
       ${r.text && isNew ? `<small class="orig">「${esc(r.text)}」</small>` : ''}
-      <div class="grid4"><label>機台<input data-k="machine" list="machNames" value="${esc(r.machine)}"></label><label>零件<input data-k="part" value="${esc(r.part)}"></label>
+      <div class="grid4"><label>機種／機台<input data-k="machine" list="machNames" value="${esc(r.machine)}"></label><label>料號<input data-k="partNo" value="${esc(r.partNo || '')}"></label>
+      <label class="span2">品名<input data-k="part" value="${esc(r.part)}"></label>
       <label>位置<input data-k="position" value="${esc(r.position)}"></label><label class="qty-l">數量<span><input data-k="qty" value="${esc(r.qty)}" inputmode="decimal"><input data-k="unit" value="${esc(r.unit || '')}" placeholder="單位"></span></label></div>
-      ${!isNew ? `<label class="full">備註<input data-k="note" value="${esc(r.note || '')}"></label>` : ''}
+      <label class="full">備註<input data-k="note" value="${esc(r.note || '')}"></label>
       ${isNew && rows.length > 1 ? '<button type="button" class="rm" data-rmrow aria-label="刪除這筆">✕</button>' : ''}</div>`).join('')}</div>
     ${isNew ? '<button type="button" class="add" data-addm>＋ 再加一筆</button>' : ''}
     ${photoEditor(st.photos, st.pending)}
@@ -635,14 +636,14 @@ function editMach(rows, newFiles = [], onSaved, isNew) {
     }
     if (e.target.closest('[data-save]')) {
       collect();
-      rows = rows.filter(r => r.part);
-      if (!rows.length) return toast('至少要填一個零件');
-      if (rows.some(r => !r.machine)) return toast('請填機台名稱');
+      rows = rows.filter(r => r.part || r.partNo);
+      if (!rows.length) return toast('至少要填品名或料號');
+      if (rows.some(r => !r.machine)) return toast('請填機種／機台');
       try {
         const ids = await uploadPhotos(st.pending, 'mach', rows[0].machine);
         busy(true, '儲存中…');
         const photos = [...st.photos, ...ids];
-        await withAuth(() => Store.save('mach', rows.map(r => ({ id: r.id || '', time: r.time || '', machine: r.machine, part: r.part, position: r.position, qty: r.qty, unit: r.unit, note: r.note || '', text: r.text || '', photos }))));
+        await withAuth(() => Store.save('mach', rows.map(r => ({ id: r.id || '', time: r.time || '', machine: r.machine, partNo: r.partNo || '', part: r.part, position: r.position, qty: r.qty, unit: r.unit, note: r.note || '', text: r.text || '', photos }))));
         if (st.removed.length) {
           const stillUsed = new Set(Store.mach.flatMap(r => r.photos || []));
           const gone = st.removed.filter(id => !stillUsed.has(id));

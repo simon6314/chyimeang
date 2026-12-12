@@ -1,0 +1,103 @@
+// 把聊天方式打的一段話，整理成結構化資料（存檔前一定會讓你確認、修改）
+// 同時給瀏覽器和 node 測試用
+(function (root) {
+  const CJK = /[㐀-鿿豈-﫿]/;
+  const UNITS = '個|顆|支|組|台|臺|條|片|只|捲|卷|桶|包|盒|套|箱|瓶|罐|顆|粒|根|張|米|公尺|公分|mm|cm|m|kg|公斤|L|公升|pcs|PCS|Pcs|pc|PC|EA|ea|set|SET|入|對|副|本|件';
+  const QTY_UNIT = new RegExp('(\\d+(?:\\.\\d+)?)\\s*(' + UNITS + ')(?![A-Za-z0-9])');
+  const QTY_X = /(?:^|[㐀-鿿\s])[xX×＊*]\s*(\d+(?:\.\d+)?)\s*$/;
+  const INFO_KEYS = ['電話', '手機', '市話', '傳真', '地址', '聯絡人', '窗口', '統編', '統一編號', 'Email', 'email', 'E-mail', 'Line', 'LINE', '型號', '機型', '序號', '備註'];
+  const INFO_RE = new RegExp('^(' + INFO_KEYS.join('|') + ')\\s*[:：]?\\s*(.+)$');
+  const LABEL_RE = /^(?:耗材(?:清單)?|零件(?:清單)?|材料|料件|備品|用料|更換|換|有|用|使用|需要|含|包含)\s*[:：]?\s*/;
+
+  const clean = s => String(s || '').replace(/\s+/g, ' ').trim();
+
+  // 「馬達 3HP 220V」→ 名稱：馬達，規格：3HP 220V；「M20x50L螺絲」→ 名稱：螺絲，規格：M20x50L
+  function splitNameSpec(s) {
+    s = clean(s);
+    const parts = s.match(/[㐀-鿿豈-﫿（）()]+|[^㐀-鿿豈-﫿\s]+(?:\s+[^㐀-鿿豈-﫿\s]+)*/g) || [];
+    const name = parts.filter(p => CJK.test(p)).join('').replace(/^[（(]|[)）]$/g, '');
+    const spec = parts.filter(p => !CJK.test(p)).join(' ');
+    if (!name) return { name: spec, spec: '' };
+    return { name, spec: clean(spec) };
+  }
+
+  function takeQty(s) {
+    // 找最後一個「數字＋單位」，而且前面不是緊貼著英文字母（避免把 M20x50L、3HP 這類規格當成數量）
+    const re = new RegExp(QTY_UNIT.source, 'g');
+    let m = null, x;
+    while ((x = re.exec(s))) {
+      const before = s.slice(0, x.index);
+      if (/[A-Za-z0-9\-.xX×*]$/.test(before)) continue;
+      m = x;
+    }
+    if (m) {
+      const rest = s.slice(0, m.index) + s.slice(m.index + m[0].length);
+      return { qty: m[1], unit: m[2], rest: clean(rest.replace(/(?:共|總共|一共|合計|數量)\s*[:：]?\s*(?=\s|$)/g, '')) };
+    }
+    const mx = s.match(QTY_X);
+    m = mx;
+    if (m) return { qty: m[1], unit: '', rest: clean(s.slice(0, m.index + (CJK.test(m[0][0]) ? 1 : 0))) };
+    return { qty: '', unit: '', rest: clean(s) };
+  }
+
+  // ── 1. 客戶紀錄 ──
+  // 例：「大明機械 電話 04-2345678 耗材：濾心 2個、皮帶 A-42 1條、馬達 3HP 220V」
+  function parseCustomer(text, currentCustomer) {
+    let t = clean(String(text || '').replace(/\r/g, '').replace(/\n+/g, '，'));
+    let customer = '';
+    let m = t.match(/^客戶\s*[:：]?\s*([^\s，,、；;：:]+)\s*[，,、；;：:]?\s*/);
+    if (m) { customer = m[1]; t = t.slice(m[0].length); }
+    else if (currentCustomer) customer = currentCustomer;
+    else {
+      m = t.match(/^([^\s，,、；;：:]+)\s*[，,、；;：:\s]\s*/);
+      if (m && !INFO_RE.test(m[1]) && !LABEL_RE.test(m[1] + '：')) { customer = m[1]; t = t.slice(m[0].length); }
+    }
+    // 把「電話 xxx」「地址 xxx」先挑出來
+    const segs = t.split(/[，,、；;。\n]+|\s+(?=(?:耗材|零件|材料|備品|電話|手機|地址|聯絡人|統編|備註)\s*[:：]?)/).map(clean).filter(Boolean);
+    const info = [], items = [];
+    segs.forEach(seg => {
+      const im = seg.match(INFO_RE);
+      if (im) { info.push({ key: im[1].replace(/^手機$/, '電話'), value: clean(im[2]) }); return; }
+      seg = seg.replace(LABEL_RE, '');
+      if (!seg) return;
+      const q = takeQty(seg);
+      const ns = splitNameSpec(q.rest);
+      if (!ns.name) return;
+      items.push({ name: ns.name, spec: ns.spec, qty: q.qty, unit: q.unit });
+    });
+    return { customer, info, items };
+  }
+
+  // ── 3. 機台零件 ──
+  // 例：「A機台 用到 B零件 在C位置 總共用到4個」，一行一筆；下一行沒寫機台就沿用上一行的
+  const VERB = /^(.*?)\s*(?:也)?(?:用到|使用了|使用|用了|需要|裝有|裝了|安裝了|安裝|搭配|配有|有用到|用)\s*(.+)$/;
+  function parseMachine(text, lastMachine) {
+    const lines = String(text || '').replace(/\r/g, '').split(/[\n；;。]+/).map(clean).filter(Boolean);
+    const rows = [];
+    let machine = lastMachine || '';
+    lines.forEach(line => {
+      let rest = line;
+      const m = line.match(VERB);
+      if (m && m[1]) { machine = clean(m[1].replace(/[，,：:]$/, '')); rest = m[2]; }
+      else if (m) rest = m[2];
+      rest = clean(rest);
+      // 數量：「總共用到4個」「共 4 顆」「x4」
+      let qty = '', unit = '';
+      let q = rest.match(new RegExp('[，,\\s]*(?:總共|一共|合計|共計|共)?\\s*(?:用到|用了|使用|需要|要|用)?\\s*(\\d+(?:\\.\\d+)?)\\s*(' + UNITS + ')?\\s*$'));
+      if (q && (q[2] || /(?:總共|一共|合計|共計|共|用到|用了|使用|需要|要|用)\s*\d/.test(q[0]) || /\s\d+$/.test(rest))) {
+        qty = q[1]; unit = q[2] || ''; rest = clean(rest.slice(0, q.index));
+      } else if ((q = rest.match(QTY_X))) { qty = q[1]; rest = clean(rest.slice(0, q.index + (CJK.test(q[0][0]) ? 1 : 0))); }
+      // 位置：「在C位置」「位置：馬達側」「裝在上蓋」
+      let position = '';
+      const p = rest.match(/[，,\s]*(?:裝在|位於|位置\s*[:：]?|放在|在|於)\s*(.+)$/);
+      if (p && p.index > 0) { position = clean(p[1].replace(/[，,]$/, '')); rest = clean(rest.slice(0, p.index)); }
+      const part = clean(rest.replace(/[，,]$/, ''));
+      if (!part) return;
+      rows.push({ machine, part, position, qty, unit, text: line });
+    });
+    return rows;
+  }
+
+  const api = { parseCustomer, parseMachine, splitNameSpec, takeQty };
+  if (typeof module !== 'undefined') module.exports = api; else root.Parse = api;
+})(this);

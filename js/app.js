@@ -1,0 +1,617 @@
+// 零件資料庫：畫面
+const ICON = { cust: '👥', docs: '📄', mach: '🛠️' };
+const TITLE = { cust: '客戶紀錄', docs: '零件文件', mach: '機台零件' };
+let route = { tab: 'search', id: '' };
+let searchScope = 'all';
+
+// ── 小工具 ──
+function toast(msg, ms = 2200) {
+  const t = $('#toast'); t.textContent = msg; t.classList.remove('hidden');
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.add('hidden'), ms);
+}
+function busy(on, text, pct) {
+  $('#busy').classList.toggle('hidden', !on);
+  if (text) $('#busyText').textContent = text;
+  $('#busyBar').style.width = (pct == null ? 0 : pct) + '%';
+  $('#busyBar').parentElement.classList.toggle('hidden', pct == null);
+}
+// reuse=false 會換一個新的視窗（清掉舊的事件），同一個視窗重畫內容時用 reuse=true
+function openModal(html, cls = '', reuse = false) {
+  let s = $('#sheet');
+  if (!reuse) { const n = s.cloneNode(false); s.replaceWith(n); s = n; }
+  s.className = 'sheet ' + cls; s.innerHTML = html;
+  $('#modal').classList.remove('hidden'); document.body.classList.add('locked');
+  setTimeout(() => { const f = s.querySelector('[autofocus]'); if (f && matchMedia('(min-width: 760px)').matches) f.focus(); }, 50);
+  return s;
+}
+function closeModal() { $('#modal').classList.add('hidden'); document.body.classList.remove('locked'); $('#sheet').innerHTML = ''; }
+$('#modal').addEventListener('click', e => { if (e.target.id === 'modal' || e.target.closest('[data-close]')) closeModal(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (!$('#dialog').classList.contains('hidden')) return; if (!$('#lightbox').classList.contains('hidden')) closeLightbox(); else if (!$('#modal').classList.contains('hidden')) closeModal(); } });
+// 確認／密碼用另一層小視窗，不會把正在編輯的內容關掉
+function dialog(html) {
+  const d = $('#dialog'); d.innerHTML = `<div class="sheet small">${html}</div>`; d.classList.remove('hidden');
+  return d.firstElementChild;
+}
+function closeDialog() { $('#dialog').classList.add('hidden'); $('#dialog').innerHTML = ''; }
+function confirmBox(msg, okText = '刪除') {
+  return new Promise(ok => {
+    const s = dialog(`<h3>${esc(msg)}</h3><div class="row-btns"><button type="button" data-v="0">取消</button><button type="button" class="danger" data-v="1">${esc(okText)}</button></div>`);
+    s.addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (b) { closeDialog(); ok(b.dataset.v === '1'); } });
+  });
+}
+async function withAuth(fn) {
+  try { return await fn(); } catch (err) {
+    if (!err.auth) throw err;
+    const pw = await askPassword();
+    if (pw == null) throw new Error('需要密碼才能使用');
+    Api.token = pw; lsSet(TOKEN_KEY, pw);
+    return withAuth(fn);
+  }
+}
+function askPassword() {
+  busy(false);
+  return new Promise(ok => {
+    const s = dialog(`<h3>🔒 請輸入密碼</h3><p class="muted">這個資料庫有設定密碼。</p>
+      <input type="password" id="pw" autocomplete="current-password"><div class="row-btns"><button type="button" data-v="0">取消</button><button type="button" class="primary" data-v="1">確定</button></div>`);
+    setTimeout(() => $('#pw').focus(), 50);
+    const done = v => { const val = $('#pw').value; closeDialog(); ok(v ? val : null); };
+    s.addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (b) done(b.dataset.v === '1'); });
+    $('#pw').addEventListener('keydown', e => { if (e.key === 'Enter') done(true); });
+  });
+}
+function setSync(state, text) {
+  const b = $('#syncBtn'); b.dataset.state = state; $('#syncText').textContent = text;
+}
+async function sync(quiet) {
+  if (!configured()) return;
+  setSync('busy', '同步中');
+  try { await withAuth(() => Store.refresh()); setSync('ok', '已同步'); render(); }
+  catch (err) { setSync('err', Store.loaded ? '離線（顯示上次資料）' : '同步失敗'); if (!quiet) toast('同步失敗：' + err.message); }
+}
+$('#syncBtn').addEventListener('click', () => sync());
+
+// ── 照片：預覽、放大 ──
+function photoStrip(ids, w = 300) {
+  if (!ids || !ids.length) return '';
+  return `<div class="photos">${ids.map(id => `<button type="button" class="ph" data-zoom="${esc(id)}">${imgTag(id, w)}</button>`).join('')}</div>`;
+}
+let lbList = [], lbIdx = 0;
+function openLightbox(ids, idx) {
+  lbList = ids; lbIdx = idx;
+  const lb = $('#lightbox');
+  lb.innerHTML = `<button type="button" class="lb-x" data-lb="x" aria-label="關閉">✕</button>
+    ${ids.length > 1 ? '<button type="button" class="lb-nav l" data-lb="-1">‹</button><button type="button" class="lb-nav r" data-lb="1">›</button>' : ''}
+    <div class="lb-img">${imgTag(ids[idx], 1600)}</div>
+    <div class="lb-bar"><span>${idx + 1} / ${ids.length}</span><a href="${viewUrl(ids[idx])}" target="_blank" rel="noopener">在 Google Drive 開啟 ↗</a></div>`;
+  lb.classList.remove('hidden');
+}
+function closeLightbox() { $('#lightbox').classList.add('hidden'); $('#lightbox').innerHTML = ''; }
+$('#lightbox').addEventListener('click', e => {
+  const b = e.target.closest('[data-lb]');
+  if (!b) { if (e.target.id === 'lightbox' || e.target.classList.contains('lb-img')) closeLightbox(); return; }
+  if (b.dataset.lb === 'x') return closeLightbox();
+  openLightbox(lbList, (lbIdx + Number(b.dataset.lb) + lbList.length) % lbList.length);
+});
+document.addEventListener('click', e => {
+  const z = e.target.closest('[data-zoom]'); if (!z) return;
+  e.preventDefault(); e.stopPropagation();
+  const strip = z.closest('.photos');
+  const ids = strip ? $$('[data-zoom]', strip).map(x => x.dataset.zoom) : [z.dataset.zoom];
+  openLightbox(ids, ids.indexOf(z.dataset.zoom));
+});
+
+// ── 路由 ──
+function parseHash() {
+  const h = decodeURIComponent(location.hash.slice(1));
+  const [tab, ...rest] = h.split('/');
+  return { tab: ['search', 'cust', 'docs', 'mach'].includes(tab) ? tab : 'search', id: rest.join('/') };
+}
+function go(tab, id = '') { location.hash = '#' + tab + (id ? '/' + encodeURIComponent(id) : ''); }
+window.addEventListener('hashchange', () => { route = parseHash(); render(); window.scrollTo(0, 0); });
+function render() {
+  route = parseHash();
+  ['search', 'cust', 'docs', 'mach'].forEach(t => $('#v-' + t).classList.toggle('hidden', t !== route.tab));
+  $$('[data-tab]').forEach(a => a.classList.toggle('on', a.dataset.tab === route.tab));
+  document.body.dataset.tab = route.tab;
+  if (route.tab === 'search') renderSearch();
+  if (route.tab === 'cust') renderCust();
+  if (route.tab === 'docs') renderDocs();
+  if (route.tab === 'mach') renderMach();
+}
+
+// ═══════════════ 全域搜尋 ═══════════════
+const qInput = $('#q');
+let qTimer;
+qInput.addEventListener('input', () => { clearTimeout(qTimer); qTimer = setTimeout(renderSearch, 120); $('#qClear').classList.toggle('hidden', !qInput.value); });
+$('#qClear').addEventListener('click', () => { qInput.value = ''; $('#qClear').classList.add('hidden'); renderSearch(); qInput.focus(); });
+$('#scope').addEventListener('click', e => { const b = e.target.closest('[data-s]'); if (!b) return; searchScope = b.dataset.s; $$('#scope button').forEach(x => x.classList.toggle('on', x === b)); renderSearch(); });
+
+function custHit(r, q) {
+  const items = (r.items || []).filter(i => !i.key);
+  const tokens = tokenize(q);
+  const hitItems = items.filter(i => tokens.some(t => norm(itemText(i)).includes(t)));
+  const show = (hitItems.length ? hitItems : items).slice(0, 6);
+  return `<a class="hit" href="#cust/${encodeURIComponent(r.customer)}" data-rec="${esc(r.id)}">
+    <div class="hit-top"><b>${highlight(r.customer || '（未填客戶）', q)}</b><small>${fmtDay(r.time)}</small></div>
+    ${show.length ? `<div class="chips">${show.map(i => `<span class="chip">${highlight(itemText(i), q)}</span>`).join('')}${items.length > show.length ? `<span class="chip more">+${items.length - show.length}</span>` : ''}</div>` : ''}
+    <p class="hit-text">${highlight(r.text, q)}</p>
+    ${r.photos && r.photos.length ? `<small class="muted">📷 ${r.photos.length} 張照片</small>` : ''}</a>`;
+}
+function docHit(d, q) {
+  return `<button type="button" class="hit doc-hit" data-doc="${esc(d.id)}">
+    <div class="doc-thumb sm">${docThumb(d, 160)}</div>
+    <div><div class="hit-top"><b>${highlight(d.name, q)}</b></div>
+    <small class="muted">${[d.category, d.tags].filter(Boolean).map(x => highlight(x, q)).join(' · ')}${d.category || d.tags ? ' · ' : ''}${docType(d)} · ${fmtDay(d.time)}</small></div></button>`;
+}
+function machHit(m, q) {
+  return `<a class="hit" href="#mach/${encodeURIComponent(m.machine)}">
+    <div class="hit-top"><b>${highlight(m.part, q)}</b>${m.qty ? `<span class="qty">× ${esc(m.qty)}${esc(m.unit || '')}</span>` : ''}</div>
+    <small class="muted">🛠️ ${highlight(m.machine || '（未填機台）', q)}${m.position ? ' · 📍 ' + highlight(m.position, q) : ''}${m.photos && m.photos.length ? ' · 📷 ' + m.photos.length : ''}</small></a>`;
+}
+function renderSearch() {
+  const q = qInput.value.trim();
+  const box = $('#qResults');
+  if (!q) {
+    const nCustomers = new Set(Store.cust.map(r => r.customer)).size, nMach = new Set(Store.mach.map(r => r.machine)).size;
+    box.innerHTML = `<div class="stats">
+      <a href="#cust"><b>${nCustomers}</b><small>位客戶</small><em>${Store.cust.length} 筆紀錄</em></a>
+      <a href="#docs"><b>${Store.docs.length}</b><small>份文件</small><em>PDF・圖片</em></a>
+      <a href="#mach"><b>${nMach}</b><small>台機台</small><em>${Store.mach.length} 筆零件</em></a></div>
+      ${recentHtml()}`;
+    return;
+  }
+  const groups = ['cust', 'docs', 'mach'].filter(k => searchScope === 'all' || searchScope === k).map(k => {
+    const r = rank(Store[k], q, Fields[k]);
+    const render = k === 'cust' ? custHit : k === 'docs' ? docHit : machHit;
+    return { k, full: r.full, partial: r.partial, render };
+  });
+  const total = groups.reduce((n, g) => n + g.full.length, 0);
+  box.innerHTML = `<p class="sum">「${esc(q)}」找到 <b>${total}</b> 筆${groups.some(g => g.partial.length) ? '，另有部分符合' : ''}</p>` + groups.map(g => {
+    if (!g.full.length && !g.partial.length) return searchScope === 'all' ? `<div class="group empty-g"><h3>${ICON[g.k]} ${TITLE[g.k]} <small>0</small></h3></div>` : `<div class="empty">${TITLE[g.k]}裡沒有符合的資料</div>`;
+    const LIMIT = searchScope === 'all' ? 8 : 200;
+    return `<div class="group"><h3>${ICON[g.k]} ${TITLE[g.k]} <small>${g.full.length}</small></h3>
+      <div class="hits">${g.full.slice(0, LIMIT).map(x => g.render(x, q)).join('')}</div>
+      ${g.full.length > LIMIT ? `<button type="button" class="more-btn" data-scope="${g.k}">看全部 ${g.full.length} 筆 →</button>` : ''}
+      ${g.partial.length ? `<details class="partial"><summary>部分符合 ${g.partial.length} 筆</summary><div class="hits">${g.partial.slice(0, 30).map(x => g.render(x, q)).join('')}</div></details>` : ''}</div>`;
+  }).join('');
+}
+$('#qResults').addEventListener('click', e => {
+  const m = e.target.closest('[data-scope]');
+  if (m) { $$('#scope button').find(b => b.dataset.s === m.dataset.scope).click(); return; }
+  const d = e.target.closest('[data-doc]');
+  if (d) openDoc(d.dataset.doc);
+  const r = e.target.closest('[data-rec]');
+  if (r) sessionStorage.setItem('cm_focus', r.dataset.rec);
+});
+function recentHtml() {
+  const all = [
+    ...Store.cust.map(x => ({ k: 'cust', t: x.updated || x.time, x })),
+    ...Store.docs.map(x => ({ k: 'docs', t: x.time, x })),
+    ...Store.mach.map(x => ({ k: 'mach', t: x.updated || x.time, x })),
+  ].sort((a, b) => String(b.t).localeCompare(String(a.t))).slice(0, 8);
+  if (!all.length) return `<div class="welcome"><h3>開始建立你的資料庫</h3>
+    <ol><li><a href="#cust">👥 客戶紀錄</a>：像傳訊息一樣打一段話，記下客戶資料和用了哪些耗材、零件，可以附照片。</li>
+    <li><a href="#docs">📄 零件文件</a>：上傳零件的 PDF 或照片，用你取的名字存進 Google Drive。</li>
+    <li><a href="#mach">🛠️ 機台零件</a>：打「A機台 用到 B零件 在C位置 總共用到4個」，自動整理成零件表。</li>
+    <li>回到這裡搜尋，例如「M20x50L 螺絲」，三邊有用到的都會列出來。</li></ol></div>`;
+  return `<h3 class="sec-title">最近更新</h3><div class="hits">${all.map(({ k, x }) => k === 'cust' ? custHit(x, '') : k === 'docs' ? docHit(x, '') : machHit(x, '')).join('')}</div>`;
+}
+
+// ═══════════════ 聊天輸入框（客戶、機台共用）═══════════════
+function composer(el, { placeholder, kind, onSend }) {
+  el.innerHTML = `<div class="att hidden"></div>
+    <div class="comp-row">
+      <label class="cam" title="加照片"><input type="file" accept="image/*" multiple hidden><span>📷</span></label>
+      <textarea rows="1" placeholder="${esc(placeholder)}" enterkeyhint="send"></textarea>
+      <button type="button" class="send" aria-label="送出">➤</button>
+    </div>`;
+  const ta = $('textarea', el), att = $('.att', el), fileIn = $('input', el);
+  let files = [];
+  const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 160) + 'px'; };
+  const paint = () => {
+    att.classList.toggle('hidden', !files.length);
+    att.innerHTML = files.map((f, i) => `<span class="att-item"><img src="${f.url}" alt=""><button type="button" data-rm="${i}" aria-label="移除">✕</button></span>`).join('');
+  };
+  ta.addEventListener('input', grow);
+  ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(hover: hover)').matches) { e.preventDefault(); send(); } });
+  fileIn.addEventListener('change', () => { [...fileIn.files].forEach(f => files.push({ file: f, url: URL.createObjectURL(f) })); fileIn.value = ''; paint(); });
+  att.addEventListener('click', e => { const b = e.target.closest('[data-rm]'); if (b) { files.splice(+b.dataset.rm, 1); paint(); } });
+  const send = () => {
+    const text = ta.value.trim();
+    if (!text && !files.length) { ta.focus(); return; }
+    onSend(text, files.slice(), () => { ta.value = ''; files = []; paint(); grow(); });
+  };
+  $('.send', el).addEventListener('click', send);
+}
+// 預覽視窗裡的照片（新加的＋已經存好的）
+function photoEditor(existing, pending) {
+  return `<div class="field"><label>照片</label><div class="pe">
+    ${existing.map((id, i) => `<span class="att-item">${imgTag(id, 200)}<button type="button" data-rmold="${i}" aria-label="移除">✕</button></span>`).join('')}
+    ${pending.map((f, i) => `<span class="att-item"><img src="${f.url}" alt=""><button type="button" data-rmnew="${i}" aria-label="移除">✕</button></span>`).join('')}
+    <label class="add-ph"><input type="file" accept="image/*" multiple hidden data-addph>＋ 照片</label></div></div>`;
+}
+function bindPhotoEditor(sheet, st, repaint) {
+  sheet.addEventListener('click', e => {
+    const a = e.target.closest('[data-rmold]'), b = e.target.closest('[data-rmnew]');
+    if (a) { st.removed.push(st.photos.splice(+a.dataset.rmold, 1)[0]); repaint(); }
+    if (b) { st.pending.splice(+b.dataset.rmnew, 1); repaint(); }
+  });
+  sheet.addEventListener('change', e => {
+    if (!e.target.matches('[data-addph]')) return;
+    [...e.target.files].forEach(f => st.pending.push({ file: f, url: URL.createObjectURL(f) }));
+    repaint();
+  });
+}
+async function uploadPhotos(pending, kind, prefix) {
+  const ids = [];
+  for (let i = 0; i < pending.length; i++) {
+    busy(true, `上傳照片 ${i + 1} / ${pending.length}`, Math.round(i / pending.length * 100));
+    const stamp = nowIso().replace(/[-:T]/g, '').slice(0, 12);
+    const r = await withAuth(() => uploadFile(pending[i].file, kind, `${prefix}_${stamp}_${i + 1}.jpg`));
+    ids.push(r.id);
+  }
+  return ids;
+}
+
+// ═══════════════ 1. 客戶紀錄 ═══════════════
+function customers() {
+  const map = {};
+  Store.cust.forEach(r => {
+    const k = r.customer || '（未填客戶）';
+    const c = map[k] || (map[k] = { name: k, recs: [], last: '' });
+    c.recs.push(r);
+    if (String(r.time) > c.last) c.last = String(r.time);
+  });
+  return Object.values(map).sort((a, b) => b.last.localeCompare(a.last));
+}
+function custProfile(recs) {
+  const sorted = recs.slice().sort((a, b) => String(a.time).localeCompare(String(b.time)));
+  const info = {}, parts = {}, photos = [];
+  sorted.forEach(r => {
+    (r.items || []).forEach(it => {
+      if (it.key) { info[it.key] = it.value; return; }
+      const k = norm(it.name + '|' + it.spec);
+      const p = parts[k] || (parts[k] = { name: it.name, spec: it.spec, times: 0, qty: '', unit: '', last: '' });
+      p.times++; if (it.qty) { p.qty = it.qty; p.unit = it.unit || ''; } p.last = r.time;
+    });
+    (r.photos || []).forEach(id => photos.push(id));
+  });
+  return { info, parts: Object.values(parts).sort((a, b) => String(b.last).localeCompare(String(a.last))), photos: photos.reverse() };
+}
+let custFilter = '';
+function renderCust() {
+  const pane = $('#custPane');
+  const name = route.id;
+  if (!name) {
+    const list = customers();
+    const shown = custFilter ? rank(list, custFilter, c => [[c.name, 3], [c.recs.map(r => (r.items || []).map(i => i.key ? i.value : itemText(i)).join(' ')).join(' '), 1]]).full : list;
+    pane.innerHTML = `<div class="pane-head"><h2>👥 客戶紀錄</h2><span class="muted">${list.length} 位客戶 · ${Store.cust.length} 筆</span></div>
+      <div class="filter"><input type="search" id="custFilter" placeholder="篩選客戶或零件…" value="${esc(custFilter)}"></div>
+      ${shown.length ? `<div class="cards">${shown.map(c => {
+        const p = custProfile(c.recs);
+        return `<a class="card cust-card" href="#cust/${encodeURIComponent(c.name)}">
+          <div class="avatar">${esc([...c.name][0] || '?')}</div>
+          <div class="cc-main"><b>${highlight(c.name, custFilter)}</b>
+          <small class="muted">${c.recs.length} 筆紀錄 · ${p.parts.length} 種零件耗材 · ${fmtDay(c.last)}</small>
+          ${p.parts.length ? `<div class="chips">${p.parts.slice(0, 4).map(x => `<span class="chip">${esc([x.name, x.spec].filter(Boolean).join(' '))}</span>`).join('')}</div>` : ''}</div></a>`;
+      }).join('')}</div>` : `<div class="empty">${custFilter ? '沒有符合的客戶' : `<b>還沒有客戶紀錄</b><br>在下面的輸入框打一段話就能新增，例如：<br><code>大明機械 電話 04-2345678 耗材：濾心 2個、皮帶 A-42 1條、馬達 3HP 220V</code>`}</div>`}`;
+    const f = $('#custFilter');
+    f.addEventListener('input', () => { custFilter = f.value; const pos = f.selectionStart; renderCust(); const nf = $('#custFilter'); nf.focus(); nf.setSelectionRange(pos, pos); });
+  } else {
+    const recs = Store.cust.filter(r => (r.customer || '（未填客戶）') === name).sort((a, b) => String(b.time).localeCompare(String(a.time)));
+    const p = custProfile(recs);
+    pane.innerHTML = `<div class="pane-head"><a class="back" href="#cust">‹ 客戶列表</a></div>
+      <div class="profile"><div class="avatar lg">${esc([...name][0] || '?')}</div><div><h2>${esc(name)}</h2><small class="muted">${recs.length} 筆紀錄 · 最後更新 ${fmtDay(recs[0] && recs[0].time)}</small></div></div>
+      ${Object.keys(p.info).length ? `<div class="box"><h3>客戶資料</h3><dl class="info">${Object.entries(p.info).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${/電話|手機|市話/.test(k) ? `<a href="tel:${esc(v.replace(/[^\d+]/g, ''))}">${esc(v)}</a>` : esc(v)}</dd>`).join('')}</dl></div>` : ''}
+      <div class="box"><h3>零件・耗材清單 <small>${p.parts.length}</small></h3>
+        ${p.parts.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>名稱</th><th>規格</th><th>數量</th><th>次數</th><th>最後</th></tr></thead><tbody>
+        ${p.parts.map(x => `<tr><td><b>${esc(x.name)}</b></td><td>${esc(x.spec)}</td><td>${esc(x.qty)}${esc(x.unit)}</td><td>${x.times}</td><td>${fmtDay(x.last)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">還沒有零件紀錄</p>'}
+      </div>
+      ${p.photos.length ? `<div class="box"><h3>照片 <small>${p.photos.length}</small></h3>${photoStrip(p.photos, 300)}</div>` : ''}
+      <h3 class="sec-title">紀錄</h3>
+      <div class="timeline">${recs.map(r => `<div class="bubble" id="rec-${esc(r.id)}">
+        <div class="b-top"><small>${fmtDate(r.time)}</small><span><button type="button" class="link" data-edit-cust="${esc(r.id)}">編輯</button></span></div>
+        ${r.text ? `<p>${esc(r.text)}</p>` : ''}
+        ${(r.items || []).length ? `<div class="chips">${r.items.map(i => i.key ? `<span class="chip info">${esc(i.key)}：${esc(i.value)}</span>` : `<span class="chip">${esc(itemText(i))}</span>`).join('')}</div>` : ''}
+        ${photoStrip(r.photos)}</div>`).join('')}</div>`;
+    const focus = sessionStorage.getItem('cm_focus');
+    if (focus) { sessionStorage.removeItem('cm_focus'); const el = document.getElementById('rec-' + focus); if (el) { setTimeout(() => el.scrollIntoView({ block: 'center' }), 50); el.classList.add('flash'); } }
+  }
+}
+$('#custPane').addEventListener('click', e => { const b = e.target.closest('[data-edit-cust]'); if (b) editCust(Store.cust.find(r => r.id === b.dataset.editCust)); });
+composer($('#custComposer'), {
+  placeholder: '打一段話記錄，例：大明機械 耗材：濾心 2個、皮帶 A-42 1條',
+  onSend: (text, files, reset) => {
+    const parsed = Parse.parseCustomer(text, route.tab === 'cust' ? route.id : '');
+    editCust({ id: '', customer: parsed.customer, text, items: [...parsed.info, ...parsed.items], photos: [] }, files, reset);
+  },
+});
+function editCust(rec, newFiles = [], onSaved) {
+  const st = { photos: (rec.photos || []).slice(), pending: newFiles.slice(), removed: [] };
+  let info = (rec.items || []).filter(i => i.key).map(i => ({ ...i }));
+  let items = (rec.items || []).filter(i => !i.key).map(i => ({ ...i }));
+  const names = customers().map(c => c.name);
+  const isNew = !rec.id;
+  const collect = () => {
+    const s = $('#sheet');
+    rec.customer = $('#fCust', s).value.trim(); rec.text = $('#fText', s).value.trim();
+    info = $$('[data-info]', s).map(r => ({ key: $('[data-k=key]', r).value.trim(), value: $('[data-k=value]', r).value.trim() })).filter(i => i.key && i.value);
+    items = $$('[data-item]', s).map(r => ({ name: $('[data-k=name]', r).value.trim(), spec: $('[data-k=spec]', r).value.trim(), qty: $('[data-k=qty]', r).value.trim(), unit: $('[data-k=unit]', r).value.trim() })).filter(i => i.name || i.spec);
+  };
+  let painted = false;
+  const paint = () => {
+    const s = openModal(`<div class="sheet-head"><h3>${isNew ? '確認後存檔' : '編輯紀錄'}</h3><button type="button" class="x" data-close aria-label="關閉">✕</button></div>
+      <p class="muted small">我把你打的內容整理成下面的欄位，哪裡不對直接改。</p>
+      <div class="field"><label>客戶</label><input id="fCust" list="custNames" value="${esc(rec.customer)}" placeholder="客戶名稱"><datalist id="custNames">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist></div>
+      <div class="field"><label>客戶資料 <small class="muted">電話、地址、聯絡人…</small></label>
+        <div class="rows">${info.map((i, n) => `<div class="erow two" data-info><input data-k="key" value="${esc(i.key)}" placeholder="項目"><input data-k="value" value="${esc(i.value)}" placeholder="內容"><button type="button" class="rm" data-rmrow aria-label="刪除">✕</button></div>`).join('')}</div>
+        <button type="button" class="add" data-addinfo>＋ 客戶資料</button></div>
+      <div class="field"><label>零件・耗材 <small class="muted">${items.length} 項</small></label>
+        <div class="rows">${items.map(i => `<div class="erow" data-item><input data-k="name" value="${esc(i.name)}" placeholder="名稱"><input data-k="spec" value="${esc(i.spec)}" placeholder="規格／型號"><input data-k="qty" value="${esc(i.qty)}" placeholder="數量" inputmode="decimal"><input data-k="unit" value="${esc(i.unit)}" placeholder="單位"><button type="button" class="rm" data-rmrow aria-label="刪除">✕</button></div>`).join('')}</div>
+        <button type="button" class="add" data-additem>＋ 零件／耗材</button></div>
+      <div class="field"><label>原文／備註</label><textarea id="fText" rows="3">${esc(rec.text)}</textarea></div>
+      ${photoEditor(st.photos, st.pending)}
+      <div class="row-btns">${isNew ? '' : '<button type="button" class="danger ghost" data-del>刪除這筆</button>'}<button type="button" class="primary" data-save>💾 儲存</button></div>`, 'wide', painted);
+    painted = true;
+    return s;
+  };
+  const s0 = paint();
+  const repaint = () => { collect(); paint(); };
+  bindPhotoEditor(s0, st, repaint);
+  s0.addEventListener('click', async e => {
+    if (e.target.closest('[data-addinfo]')) { collect(); info.push({ key: '', value: '' }); paint(); }
+    if (e.target.closest('[data-additem]')) { collect(); items.push({ name: '', spec: '', qty: '', unit: '' }); paint(); }
+    const rm = e.target.closest('[data-rmrow]'); if (rm) { rm.parentElement.remove(); }
+    if (e.target.closest('[data-del]')) {
+      if (!(await confirmBox('確定刪除這筆紀錄？照片會一起移到 Drive 垃圾桶。'))) return;
+      busy(true, '刪除中…');
+      try { await withAuth(() => Store.del('cust', [rec.id])); closeModal(); toast('已刪除'); render(); } catch (err) { toast('刪除失敗：' + err.message); }
+      finally { busy(false); }
+    }
+    if (e.target.closest('[data-save]')) {
+      collect();
+      if (!rec.customer) { toast('請填客戶名稱'); $('#fCust').focus(); return; }
+      try {
+        const ids = await uploadPhotos(st.pending, 'cust', rec.customer);
+        busy(true, '儲存中…');
+        const row = { id: rec.id || '', time: rec.time || '', customer: rec.customer, text: rec.text, items: [...info, ...items], photos: [...st.photos, ...ids] };
+        await withAuth(() => Store.save('cust', [row]));
+        if (st.removed.length) Api.post({ action: 'trashFiles', fileIds: st.removed }).catch(() => {});
+        closeModal(); if (onSaved) onSaved();
+        toast(`已存到「${rec.customer}」`);
+        if (route.tab === 'cust' && route.id !== rec.customer) go('cust', rec.customer); else render();
+      } catch (err) { toast('儲存失敗：' + err.message, 4000); }
+      finally { busy(false); }
+    }
+  });
+}
+
+// ═══════════════ 2. 零件文件 ═══════════════
+let docFilter = '', docCat = '';
+const isPdf = d => /pdf/i.test(d.mime) || /\.pdf$/i.test(d.fileName);
+const docType = d => isPdf(d) ? 'PDF' : /^image\//.test(d.mime) ? '圖片' : '檔案';
+function docThumb(d, w = 400) {
+  if (!d.fileId) return '<span class="ft">📄</span>';
+  return `${imgTag(d.fileId, w)}<span class="ft badge">${isPdf(d) ? 'PDF' : 'JPG'}</span>`;
+}
+function renderDocs() {
+  const pane = $('#docsPane');
+  const cats = [...new Set(Store.docs.map(d => d.category).filter(Boolean))].sort();
+  let list = Store.docs.filter(d => !docCat || d.category === docCat);
+  let partial = [];
+  if (docFilter) { const r = rank(list, docFilter, Fields.docs); list = r.full; partial = r.partial; }
+  else list = list.slice().sort((a, b) => String(b.time).localeCompare(String(a.time)));
+  pane.innerHTML = `<div class="pane-head"><h2>📄 零件文件</h2><button type="button" class="primary" id="upBtn">＋ 上傳文件</button></div>
+    <div class="filter"><input type="search" id="docFilter" placeholder="搜尋文件名稱，例：螺帽、M8 螺帽…" value="${esc(docFilter)}"></div>
+    ${cats.length ? `<div class="scope wrap"><button type="button" data-cat="" class="${docCat ? '' : 'on'}">全部 ${Store.docs.length}</button>${cats.map(c => `<button type="button" data-cat="${esc(c)}" class="${docCat === c ? 'on' : ''}">${esc(c)} ${Store.docs.filter(d => d.category === c).length}</button>`).join('')}</div>` : ''}
+    ${docFilter ? `<p class="sum">找到 <b>${list.length}</b> 份${partial.length ? `，部分符合 ${partial.length} 份` : ''}</p>` : ''}
+    ${list.length ? `<div class="doc-grid">${list.map(d => docCard(d)).join('')}</div>` : `<div class="empty">${docFilter || docCat ? '沒有符合的文件' : '<b>還沒有文件</b><br>按「＋ 上傳文件」，選 PDF 或照片，取一個好找的名字，例如「M20x50L 六角螺絲 規格書」。'}</div>`}
+    ${partial.length ? `<details class="partial"><summary>部分符合 ${partial.length} 份</summary><div class="doc-grid">${partial.map(d => docCard(d)).join('')}</div></details>` : ''}`;
+  const f = $('#docFilter');
+  f.addEventListener('input', () => { docFilter = f.value; const pos = f.selectionStart; renderDocs(); const nf = $('#docFilter'); nf.focus(); nf.setSelectionRange(pos, pos); });
+  $('#upBtn').addEventListener('click', () => uploadDocs());
+}
+function docCard(d) {
+  return `<button type="button" class="doc-card" data-doc="${esc(d.id)}"><div class="doc-thumb">${docThumb(d)}</div>
+    <div class="doc-meta"><b>${highlight(d.name, docFilter)}</b><small class="muted">${d.category ? esc(d.category) + ' · ' : ''}${fmtDay(d.time)}${d.size ? ' · ' + fmtSize(+d.size) : ''}</small></div></button>`;
+}
+$('#docsPane').addEventListener('click', e => {
+  const c = e.target.closest('[data-cat]'); if (c) { docCat = c.dataset.cat; renderDocs(); return; }
+  const d = e.target.closest('[data-doc]'); if (d) openDoc(d.dataset.doc);
+});
+function uploadDocs() {
+  let files = [];
+  const cats = [...new Set(Store.docs.map(d => d.category).filter(Boolean))];
+  const s = openModal(`<div class="sheet-head"><h3>上傳零件文件</h3><button type="button" class="x" data-close aria-label="關閉">✕</button></div>
+    <label class="drop" id="drop"><input type="file" id="docFiles" accept="application/pdf,image/*" multiple hidden><b>📎 選擇檔案</b><small>PDF 或照片，可以一次選很多個</small></label>
+    <div class="field"><label>名稱 <small class="muted">存到 Drive 的檔名，之後用這個找</small></label><input id="dName" placeholder="例：M20x50L 六角螺絲 規格書" autofocus></div>
+    <div id="dList" class="rows"></div>
+    <div class="field two-col"><div><label>分類（可不填）</label><input id="dCat" list="catList" placeholder="例：螺絲、軸承、馬達"><datalist id="catList">${cats.map(c => `<option value="${esc(c)}">`).join('')}</datalist></div>
+      <div><label>關鍵字（可不填）</label><input id="dTags" placeholder="例：不鏽鋼 SUS304"></div></div>
+    <div class="row-btns"><button type="button" data-close>取消</button><button type="button" class="primary" id="dGo">⬆️ 上傳</button></div>`, 'wide');
+  const paintList = () => {
+    const base = $('#dName').value.trim();
+    $('#dList').innerHTML = files.length > 1 ? `<p class="muted small">有 ${files.length} 個檔案，每個檔案的名稱可以分別改：</p>` + files.map((f, i) => `<div class="erow fn"><input data-fname="${i}" value="${esc(f.custom ?? (base ? `${base} (${i + 1})` : f.file.name.replace(/\.[^.]+$/, '')))}"><span class="muted small fsz">${fmtSize(f.file.size)}</span></div>`).join('')
+      : files.length ? `<p class="muted small">已選：${esc(files[0].file.name)}（${fmtSize(files[0].file.size)}）</p>` : '';
+  };
+  $('#docFiles').addEventListener('change', e => {
+    files = files.concat([...e.target.files].map(f => ({ file: f })));
+    if (!$('#dName').value && files.length) $('#dName').value = files[0].file.name.replace(/\.[^.]+$/, '');
+    paintList();
+  });
+  $('#dName').addEventListener('input', () => { files.forEach(f => delete f.custom); paintList(); });
+  s.addEventListener('input', e => { if (e.target.dataset.fname != null) files[+e.target.dataset.fname].custom = e.target.value; });
+  $('#dGo').addEventListener('click', async () => {
+    const base = $('#dName').value.trim();
+    if (!files.length) return toast('請先選擇檔案');
+    if (!base && files.length === 1) { toast('請輸入名稱'); return $('#dName').focus(); }
+    const cat = $('#dCat').value.trim(), tags = $('#dTags').value.trim();
+    const rows = [];
+    try {
+      for (let i = 0; i < files.length; i++) {
+        const f = files[i].file;
+        const name = files.length > 1 ? (files[i].custom ?? (base ? `${base} (${i + 1})` : f.name.replace(/\.[^.]+$/, ''))) : base;
+        const ext = (f.name.match(/\.[^.]+$/) || [''])[0].toLowerCase();
+        busy(true, `上傳 ${i + 1} / ${files.length}：${name}`, Math.round(i / files.length * 100));
+        // 文件照片保留比較高的解析度，看得清楚字
+        const up = await withAuth(() => uploadFile(f, 'doc', name + (/^image\//.test(f.type) ? '.jpg' : ext), { maxSide: 2600, quality: 0.86 }));
+        rows.push({ id: '', name, category: cat, tags, fileId: up.id, fileName: up.name, mime: up.mime, size: up.size });
+      }
+      busy(true, '儲存中…', 100);
+      await withAuth(() => Store.save('docs', rows));
+      closeModal(); toast(`已上傳 ${rows.length} 份文件`); renderDocs();
+    } catch (err) {
+      if (rows.length) { await Store.save('docs', rows).catch(() => {}); renderDocs(); }
+      toast('上傳失敗：' + err.message, 4000);
+    } finally { busy(false); }
+  });
+}
+function openDoc(id) {
+  const d = Store.docs.find(x => x.id === id); if (!d) return;
+  const cats = [...new Set(Store.docs.map(x => x.category).filter(Boolean))];
+  const s = openModal(`<div class="sheet-head"><h3>${esc(d.name)}</h3><button type="button" class="x" data-close aria-label="關閉">✕</button></div>
+    <div class="doc-view">${isPdf(d) ? `<iframe src="${previewUrl(d.fileId)}" title="${esc(d.name)}" loading="lazy"></iframe>` : `<button type="button" class="ph big" data-zoom="${esc(d.fileId)}">${imgTag(d.fileId, 1600)}</button>`}</div>
+    <div class="row-btns left"><a class="btn" href="${viewUrl(d.fileId)}" target="_blank" rel="noopener">在 Google Drive 開啟 ↗</a></div>
+    <p class="muted small">${docType(d)} · ${fmtSize(+d.size)} · 上傳於 ${fmtDate(d.time)} · Drive 檔名：${esc(d.fileName)}</p>
+    <details class="edit-d"><summary>✏️ 修改名稱／分類</summary>
+      <div class="field"><label>名稱</label><input id="eName" value="${esc(d.name)}"></div>
+      <div class="field two-col"><div><label>分類</label><input id="eCat" list="catList2" value="${esc(d.category)}"><datalist id="catList2">${cats.map(c => `<option value="${esc(c)}">`).join('')}</datalist></div><div><label>關鍵字</label><input id="eTags" value="${esc(d.tags)}"></div></div>
+      <p class="muted small">改名稱只改資料庫裡的名字，Drive 上的檔名不變。</p>
+      <div class="row-btns"><button type="button" class="danger ghost" id="eDel">刪除文件</button><button type="button" class="primary" id="eSave">儲存</button></div></details>`, 'wide');
+  $('#eSave', s).addEventListener('click', async () => {
+    const row = { ...d, name: $('#eName').value.trim() || d.name, category: $('#eCat').value.trim(), tags: $('#eTags').value.trim() };
+    busy(true, '儲存中…');
+    try { await withAuth(() => Store.save('docs', [row])); closeModal(); toast('已更新'); render(); } catch (err) { toast('儲存失敗：' + err.message); } finally { busy(false); }
+  });
+  $('#eDel', s).addEventListener('click', async () => {
+    if (!(await confirmBox(`刪除「${d.name}」？檔案會移到 Drive 垃圾桶（30 天內可救回）。`))) return;
+    busy(true, '刪除中…');
+    try { await withAuth(() => Store.del('docs', [d.id])); closeModal(); toast('已刪除'); render(); } catch (err) { toast('刪除失敗：' + err.message); } finally { busy(false); }
+  });
+}
+
+// ═══════════════ 3. 機台零件 ═══════════════
+let machFilter = '';
+function machines() {
+  const map = {};
+  Store.mach.forEach(r => { const k = r.machine || '（未填機台）'; (map[k] || (map[k] = { name: k, rows: [], last: '' })).rows.push(r); if (String(r.updated || r.time) > map[k].last) map[k].last = String(r.updated || r.time); });
+  return Object.values(map).sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant', { numeric: true }));
+}
+function renderMach() {
+  const pane = $('#machPane');
+  const name = route.id;
+  if (!name) {
+    const list = machines();
+    const shown = machFilter ? rank(list, machFilter, m => [[m.name, 3], [m.rows.map(r => r.part + ' ' + r.position).join(' '), 1]]).full : list;
+    pane.innerHTML = `<div class="pane-head"><h2>🛠️ 機台零件</h2><span class="muted">${list.length} 台 · ${Store.mach.length} 筆</span></div>
+      <div class="filter"><input type="search" id="machFilter" placeholder="篩選機台或零件…" value="${esc(machFilter)}"></div>
+      ${shown.length ? `<div class="cards">${shown.map(m => {
+        const photos = new Set(m.rows.flatMap(r => r.photos || [])).size;
+        return `<a class="card mach-card" href="#mach/${encodeURIComponent(m.name)}"><div class="avatar sq">🛠️</div>
+          <div class="cc-main"><b>${highlight(m.name, machFilter)}</b><small class="muted">${m.rows.length} 種零件${photos ? ` · 📷 ${photos}` : ''} · ${fmtDay(m.last)}</small>
+          <div class="chips">${m.rows.slice(0, 4).map(r => `<span class="chip">${highlight(r.part, machFilter)}</span>`).join('')}${m.rows.length > 4 ? `<span class="chip more">+${m.rows.length - 4}</span>` : ''}</div></div></a>`;
+      }).join('')}</div>` : `<div class="empty">${machFilter ? '沒有符合的機台' : `<b>還沒有機台零件</b><br>在下面輸入框打，例如：<br><code>A機台 用到 M20x50L螺絲 在主軸底座 總共用到8支</code><br>一行一筆，可以一次打很多行。`}</div>`}`;
+    const f = $('#machFilter');
+    f.addEventListener('input', () => { machFilter = f.value; const pos = f.selectionStart; renderMach(); const nf = $('#machFilter'); nf.focus(); nf.setSelectionRange(pos, pos); });
+  } else {
+    const rows = Store.mach.filter(r => (r.machine || '（未填機台）') === name).sort((a, b) => String(a.position).localeCompare(String(b.position), 'zh-Hant') || String(a.part).localeCompare(String(b.part), 'zh-Hant'));
+    const photos = [...new Set(rows.flatMap(r => r.photos || []))];
+    pane.innerHTML = `<div class="pane-head"><a class="back" href="#mach">‹ 機台列表</a></div>
+      <div class="profile"><div class="avatar lg sq">🛠️</div><div><h2>${esc(name)}</h2><small class="muted">${rows.length} 種零件 · 共 ${rows.reduce((n, r) => n + (parseFloat(r.qty) || 0), 0)} 個</small></div></div>
+      <div class="filter"><input type="search" id="machRowFilter" placeholder="在這台機台裡找零件…"></div>
+      <div class="box"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>零件</th><th>位置</th><th>數量</th><th></th></tr></thead><tbody id="machRows">
+        ${rows.map(r => `<tr data-row="${esc(r.id)}" data-s="${esc(norm(r.part + r.position + r.note))}"><td><b>${esc(r.part)}</b>${r.note ? `<br><small class="muted">${esc(r.note)}</small>` : ''}</td><td>${esc(r.position)}</td><td class="num">${esc(r.qty)}${esc(r.unit || '')}</td><td>${r.photos && r.photos.length ? `📷${r.photos.length}` : ''}</td></tr>`).join('')}
+      </tbody></table></div><p class="muted small">點一列可以看照片、修改或刪除。</p></div>
+      ${photos.length ? `<div class="box"><h3>照片 <small>${photos.length}</small></h3>${photoStrip(photos, 300)}</div>` : ''}`;
+    $('#machRowFilter').addEventListener('input', e => { const t = tokenize(e.target.value); $$('#machRows tr').forEach(tr => { tr.hidden = t.length && !t.every(x => tr.dataset.s.includes(x)); }); });
+  }
+}
+$('#machPane').addEventListener('click', e => { const tr = e.target.closest('[data-row]'); if (tr) editMach([Store.mach.find(r => r.id === tr.dataset.row)], [], null, false); });
+composer($('#machComposer'), {
+  placeholder: '例：A機台 用到 M20x50L螺絲 在主軸底座 總共用到8支（一行一筆）',
+  onSend: (text, files, reset) => {
+    const lastMachine = route.tab === 'mach' ? route.id : '';
+    let rows = Parse.parseMachine(text, lastMachine);
+    if (!rows.length) rows = [{ machine: lastMachine, part: '', position: '', qty: '', unit: '', text }];
+    editMach(rows.map(r => ({ id: '', note: '', photos: [], ...r })), files, reset, true);
+  },
+});
+function editMach(rows, newFiles = [], onSaved, isNew) {
+  rows = rows.map(r => ({ ...r }));
+  const st = { photos: isNew ? [] : (rows[0].photos || []).slice(), pending: newFiles.slice(), removed: [] };
+  const names = machines().map(m => m.name);
+  const collect = () => {
+    rows = $$('[data-mrow]').map((el, i) => ({ ...rows[+el.dataset.mrow], machine: $('[data-k=machine]', el).value.trim(), part: $('[data-k=part]', el).value.trim(), position: $('[data-k=position]', el).value.trim(), qty: $('[data-k=qty]', el).value.trim(), unit: $('[data-k=unit]', el).value.trim(), note: ($('[data-k=note]', el) || { value: rows[+el.dataset.mrow].note || '' }).value.trim() }));
+  };
+  let painted = false;
+  const paint = () => { const s = openModal(`<div class="sheet-head"><h3>${isNew ? `確認後存檔（${rows.length} 筆）` : '編輯零件'}</h3><button type="button" class="x" data-close aria-label="關閉">✕</button></div>
+    ${isNew ? '<p class="muted small">我把每一行整理成一筆，哪裡不對直接改。</p>' : ''}
+    <datalist id="machNames">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist>
+    <div class="mrows">${rows.map((r, i) => `<div class="mrow" data-mrow="${i}">
+      ${r.text && isNew ? `<small class="orig">「${esc(r.text)}」</small>` : ''}
+      <div class="grid4"><label>機台<input data-k="machine" list="machNames" value="${esc(r.machine)}"></label><label>零件<input data-k="part" value="${esc(r.part)}"></label>
+      <label>位置<input data-k="position" value="${esc(r.position)}"></label><label class="qty-l">數量<span><input data-k="qty" value="${esc(r.qty)}" inputmode="decimal"><input data-k="unit" value="${esc(r.unit || '')}" placeholder="單位"></span></label></div>
+      ${!isNew ? `<label class="full">備註<input data-k="note" value="${esc(r.note || '')}"></label>` : ''}
+      ${isNew && rows.length > 1 ? '<button type="button" class="rm" data-rmrow aria-label="刪除這筆">✕</button>' : ''}</div>`).join('')}</div>
+    ${isNew ? '<button type="button" class="add" data-addm>＋ 再加一筆</button>' : ''}
+    ${photoEditor(st.photos, st.pending)}
+    ${isNew && rows.length > 1 ? '<p class="muted small">照片會附在這幾筆上。</p>' : ''}
+    <div class="row-btns">${isNew ? '' : '<button type="button" class="danger ghost" data-del>刪除</button>'}<button type="button" class="primary" data-save>💾 儲存</button></div>`, 'wide', painted); painted = true; return s; };
+  const s0 = paint();
+  bindPhotoEditor(s0, st, () => { collect(); paint(); });
+  s0.addEventListener('click', async e => {
+    if (e.target.closest('[data-addm]')) { collect(); const last = rows[rows.length - 1] || {}; rows.push({ id: '', machine: last.machine || '', part: '', position: '', qty: '', unit: '', note: '', photos: [] }); paint(); }
+    const rm = e.target.closest('[data-rmrow]'); if (rm) { collect(); rows.splice(+rm.closest('[data-mrow]').dataset.mrow, 1); paint(); }
+    if (e.target.closest('[data-del]')) {
+      if (!(await confirmBox(`刪除「${rows[0].part}」這筆？`))) return;
+      busy(true, '刪除中…');
+      try { await withAuth(() => Store.del('mach', [rows[0].id])); closeModal(); toast('已刪除'); render(); } catch (err) { toast('刪除失敗：' + err.message); } finally { busy(false); }
+    }
+    if (e.target.closest('[data-save]')) {
+      collect();
+      rows = rows.filter(r => r.part);
+      if (!rows.length) return toast('至少要填一個零件');
+      if (rows.some(r => !r.machine)) return toast('請填機台名稱');
+      try {
+        const ids = await uploadPhotos(st.pending, 'mach', rows[0].machine);
+        busy(true, '儲存中…');
+        const photos = [...st.photos, ...ids];
+        await withAuth(() => Store.save('mach', rows.map(r => ({ id: r.id || '', time: r.time || '', machine: r.machine, part: r.part, position: r.position, qty: r.qty, unit: r.unit, note: r.note || '', text: r.text || '', photos }))));
+        if (st.removed.length) {
+          const stillUsed = new Set(Store.mach.flatMap(r => r.photos || []));
+          const gone = st.removed.filter(id => !stillUsed.has(id));
+          if (gone.length) Api.post({ action: 'trashFiles', fileIds: gone }).catch(() => {});
+        }
+        closeModal(); if (onSaved) onSaved();
+        toast(`已存 ${rows.length} 筆`);
+        if (route.tab === 'mach' && route.id !== rows[0].machine && isNew) go('mach', rows[0].machine); else render();
+      } catch (err) { toast('儲存失敗：' + err.message, 4000); }
+      finally { busy(false); }
+    }
+  });
+}
+// ═══════════════ 示範模式（還沒設定 Apps Script 時）═══════════════
+function enableDemo() {
+  $('#demoBar').classList.remove('hidden');
+  setSync('demo', '示範模式');
+  const mk = (kind, x) => ({ id: uid(), time: nowIso(), ...x });
+  Store.cust = [
+    mk('cust', { customer: '大明機械', text: '大明機械 電話 04-2345678 耗材：濾心 2個、皮帶 A-42 1條、馬達 3HP 220V', items: [{ key: '電話', value: '04-2345678' }, { name: '濾心', spec: '', qty: '2', unit: '個' }, { name: '皮帶', spec: 'A-42', qty: '1', unit: '條' }, { name: '馬達', spec: '3HP 220V', qty: '', unit: '' }], photos: [] }),
+    mk('cust', { customer: '永豐鐵工廠', text: '客戶：永豐鐵工廠，地址 台中市西屯區工業一路5號，M20x50L螺絲 30支，軸承6204 4顆', items: [{ key: '地址', value: '台中市西屯區工業一路5號' }, { name: '螺絲', spec: 'M20x50L', qty: '30', unit: '支' }, { name: '軸承', spec: '6204', qty: '4', unit: '顆' }], photos: [] }),
+  ];
+  Store.docs = [];
+  Store.mach = Parse.parseMachine('A機台 用到 M20x50L螺絲 在主軸底座 總共用到8支\nA機台 用到 軸承6204 在馬達側 2顆\nB機台 用到 M8螺帽 在底座 12顆').map(r => mk('mach', { ...r, note: '', photos: [] }));
+  Store.loaded = true;
+  Store.saveCache = () => {};
+  Api.post = async body => {
+    await new Promise(r => setTimeout(r, 150));
+    if (body.action === 'upload') { const id = 'demo' + uid(); imgCache[id] = `data:${body.mime};base64,${body.data}`; return { id, name: body.name, mime: body.mime, size: Math.round(body.data.length * 0.75) }; }
+    if (body.action === 'save') return body.rows.map(r => ({ ...r, id: r.id || uid(), time: r.time || nowIso(), updated: nowIso() }));
+    return true;
+  };
+  Api.get = async p => { if (p.action === 'img') { const c = imgCache[p.id]; if (!c) throw new Error('沒有圖'); const [h, d] = c.split(','); return { mime: h.slice(5, -7), data: d }; } return { cust: Store.cust, docs: Store.docs, mach: Store.mach }; };
+}
+
+// ── 開始 ──
+if (configured()) { Store.loadCache(); if (Store.loaded) setSync('busy', '同步中'); render(); sync(true); }
+else { enableDemo(); render(); }

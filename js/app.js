@@ -177,16 +177,25 @@ function renderSearch() {
     return { k, full: r.full, partial: r.partial, render };
   });
   const total = groups.reduce((n, g) => n + g.full.length, 0);
-  box.innerHTML = `<p class="sum">「${esc(q)}」找到 <b>${total}</b> 筆${groups.some(g => g.partial.length) ? '，另有部分符合' : ''}</p>` + groups.map(g => {
-    if (!g.full.length && !g.partial.length) return searchScope === 'all' ? `<div class="group empty-g"><h3>${ICON[g.k]} ${TITLE[g.k]} <small>0</small></h3></div>` : `<div class="empty">${TITLE[g.k]}裡沒有符合的資料</div>`;
-    const LIMIT = searchScope === 'all' ? 8 : 200;
-    return `<div class="group"><h3>${ICON[g.k]} ${TITLE[g.k]} <small>${g.full.length}</small></h3>
-      <div class="hits">${g.full.slice(0, LIMIT).map(x => g.render(x, q)).join('')}</div>
-      ${g.full.length > LIMIT ? `<button type="button" class="more-btn" data-scope="${g.k}">看全部 ${g.full.length} 筆 →</button>` : ''}
-      ${g.partial.length ? `<details class="partial"><summary>部分符合 ${g.partial.length} 筆</summary><div class="hits">${g.partial.slice(0, 30).map(x => g.render(x, q)).join('')}</div></details>` : ''}</div>`;
+  // 先只顯示每一類找到幾筆，點了才展開（只看某一類時直接展開）
+  const single = searchScope !== 'all';
+  box.innerHTML = `<p class="sum">「${esc(q)}」找到 <b>${total}</b> 筆${single ? '' : '，點一類展開'}</p>` + groups.map(g => {
+    if (!g.full.length && !g.partial.length) return single ? `<div class="empty">${TITLE[g.k]}裡沒有符合的資料</div>` : `<div class="group g-card empty-g"><div class="g-head"><span>${ICON[g.k]} ${TITLE[g.k]}</span><span class="cnt">0</span></div></div>`;
+    const open = single || openGroups.has(g.k);
+    const names = g.full.slice(0, 3).map(x => ({ cust: x.customer, docs: x.name, mach: x.part || x.partNo, todo: x.text }[g.k])).filter(Boolean);
+    const LIMIT = single ? 200 : 30;
+    return `<div class="group g-card${open ? ' open' : ''}">
+      ${single ? '' : `<button type="button" class="g-head" data-gtoggle="${g.k}"><span>${ICON[g.k]} ${TITLE[g.k]}</span><span class="cnt">${g.full.length}<small> 筆</small></span>${g.partial.length ? `<span class="pcnt">部分符合 ${g.partial.length}</span>` : ''}<i>${open ? '▾' : '▸'}</i>
+        ${!open && names.length ? `<small class="g-peek">${names.map(n => highlight(String(n).split('\n')[0].slice(0, 30), q)).join('、')}${g.full.length > names.length ? '…' : ''}</small>` : ''}</button>`}
+      ${open ? `<div class="g-body"><div class="hits">${g.full.slice(0, LIMIT).map(x => g.render(x, q)).join('')}</div>
+        ${g.full.length > LIMIT ? `<button type="button" class="more-btn" data-scope="${g.k}">看全部 ${g.full.length} 筆 →</button>` : ''}
+        ${g.partial.length ? `<details class="partial"><summary>部分符合 ${g.partial.length} 筆</summary><div class="hits">${g.partial.slice(0, 30).map(x => g.render(x, q)).join('')}</div></details>` : ''}</div>` : ''}</div>`;
   }).join('');
 }
+const openGroups = new Set();
 $('#qResults').addEventListener('click', e => {
+  const gt = e.target.closest('[data-gtoggle]');
+  if (gt) { const k = gt.dataset.gtoggle; openGroups.has(k) ? openGroups.delete(k) : openGroups.add(k); renderSearch(); return; }
   const m = e.target.closest('[data-scope]');
   if (m) { $$('#scope button').find(b => b.dataset.s === m.dataset.scope).click(); return; }
   const d = e.target.closest('[data-doc]');
@@ -284,6 +293,7 @@ function custProfile(recs) {
     (r.items || []).forEach(it => {
       if (it.key) {
         if (isEvent(it.key) || it.key === '日期') return;   // 事件留在每筆紀錄裡，不算客戶資料
+        if (MODEL_KEYS.includes(it.key)) return;   // 機種另外列在「機種」那一區
         if (MULTI_INFO.includes(it.key)) { const a = info[it.key] = (info[it.key] || '').split('、').filter(Boolean); if (!a.includes(it.value)) a.push(it.value); info[it.key] = a.join('、'); }
         else info[it.key] = it.value;
         return;
@@ -295,6 +305,49 @@ function custProfile(recs) {
     (r.photos || []).forEach(id => photos.push(id));
   });
   return { info, parts: Object.values(parts).sort((a, b) => String(b.last).localeCompare(String(a.last))), photos: photos.reverse() };
+}
+// ── 客戶的機種：每台機種可以填出貨日期（之後再補也可以）──
+function custModels(customer, recs) {
+  const map = {};
+  const add = (model, from) => { const k = norm(model); if (!k) return; if (!map[k]) map[k] = { model, rec: null, first: '' }; return map[k]; };
+  recs.slice().sort((a, b) => String(a.time).localeCompare(String(b.time))).forEach(r => (r.items || []).forEach(i => {
+    if (i.key && MODEL_KEYS.includes(i.key)) { const m = add(i.value); if (m && !m.first) m.first = r.time; }
+  }));
+  Store.cmod.filter(c => c.customer === customer).forEach(c => { const m = add(c.model); if (m) m.rec = c; });
+  return Object.values(map).sort((a, b) => String((a.rec && a.rec.shipDate) || a.first || '9').localeCompare(String((b.rec && b.rec.shipDate) || b.first || '9')));
+}
+function modelBox(customer, recs) {
+  const ms = custModels(customer, recs);
+  return `<div class="box"><h3>機種 <small>${ms.length}</small><button type="button" class="link h-act" data-addmodel>＋ 機種</button></h3>
+    ${ms.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>機種</th><th>出貨日期</th><th>備註</th></tr></thead><tbody>
+    ${ms.map(m => `<tr data-model="${esc(m.model)}"><td><b>🛠️ ${esc(m.model)}</b></td><td>${m.rec && m.rec.shipDate ? esc(fmtDay(m.rec.shipDate)) : '<span class="fill-me">未填，點我填</span>'}</td><td>${esc((m.rec && m.rec.note) || '')}</td></tr>`).join('')}
+    </tbody></table></div>` : '<p class="muted small">還沒有機種。按「＋ 機種」新增，或在紀錄裡選機種。</p>'}</div>`;
+}
+function editModel(customer, model) {
+  const rec = model ? Store.cmod.find(c => c.customer === customer && norm(c.model) === norm(model)) : null;
+  let m = model || '';
+  const paint = reuse => openModal(`<div class="sheet-head"><h3>${model ? esc(model) : '新增機種'}</h3><button type="button" class="x" data-close aria-label="關閉">✕</button></div>
+    <p class="muted small">客戶：${esc(customer)}</p>
+    ${model ? '' : `<div class="field"><label>機種</label><button type="button" class="pick-field${m ? '' : ' empty'}" data-pm>${m ? `<span>🛠️</span><b>${esc(m)}</b>` : '<span>點這裡選擇機種</span>'}<i>▾</i></button></div>`}
+    <div class="field"><label>出貨日期</label><input type="date" id="mdDate" value="${esc(String((rec && rec.shipDate) || '').slice(0, 10))}"><small class="muted">還不知道可以先空著，之後再填。</small></div>
+    <div class="field"><label>備註</label><input id="mdNote" value="${esc((rec && rec.note) || '')}" placeholder="例：序號、保固到期…"></div>
+    <div class="row-btns">${rec ? '<button type="button" class="danger ghost" data-mdel>清除出貨資料</button>' : ''}<button type="button" class="primary" data-msave>💾 儲存</button></div>`, 'small', reuse);
+  const s = paint(false);
+  s.addEventListener('click', async e => {
+    if (e.target.closest('[data-pm]')) { const d = $('#mdDate').value, n = $('#mdNote').value; const v = await pickModel(customer, m); if (v != null) m = v; paint(true); $('#mdDate').value = d; $('#mdNote').value = n; return; }
+    if (e.target.closest('[data-mdel]')) {
+      if (!(await confirmBox('清除這個機種的出貨日期和備註？（紀錄不會被刪）', '清除'))) return;
+      busy(true, '處理中…');
+      try { await withAuth(() => Store.del('cmod', [rec.id])); closeModal(); render(); } catch (err) { toast('失敗：' + err.message); } finally { busy(false); }
+      return;
+    }
+    if (e.target.closest('[data-msave]')) {
+      if (!m) return toast('請選擇機種');
+      const row = { ...(rec || { id: '', time: '' }), customer, model: m, shipDate: $('#mdDate').value, note: $('#mdNote').value.trim() };
+      busy(true, '儲存中…');
+      try { await withAuth(() => Store.save('cmod', [row])); closeModal(); toast('已儲存'); render(); } catch (err) { toast('儲存失敗：' + err.message, 4000); } finally { busy(false); }
+    }
+  });
 }
 let custFilter = '';
 function renderCust() {
@@ -323,6 +376,7 @@ function renderCust() {
     const p = custProfile(recs);
     pane.innerHTML = `<div class="pane-head"><a class="back" href="#cust">‹ 客戶列表</a></div>
       <div class="profile"><div class="avatar lg">${esc([...name][0] || '?')}</div><div><h2>${esc(name)}</h2><small class="muted">${recs.length} 筆紀錄 · 最後更新 ${fmtDay(recs[0] && recs[0].time)}</small></div></div>
+      ${modelBox(name, recs)}
       ${Object.keys(p.info).length ? `<div class="box"><h3>客戶資料</h3><dl class="info">${Object.entries(p.info).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${/電話|手機|市話/.test(k) ? `<a href="tel:${esc(v.replace(/[^\d+]/g, ''))}">${esc(v)}</a>` : esc(v)}</dd>`).join('')}</dl></div>` : ''}
       <div class="box${p.parts.length ? "" : " hidden"}"><h3>零件・耗材清單 <small>${p.parts.length}</small></h3>
         ${p.parts.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>名稱</th><th>規格</th><th>數量</th><th>次數</th><th>最後</th></tr></thead><tbody>
@@ -341,7 +395,9 @@ function renderCust() {
     if (focus) { sessionStorage.removeItem('cm_focus'); const el = document.getElementById('rec-' + focus); if (el) { setTimeout(() => el.scrollIntoView({ block: 'center' }), 50); el.classList.add('flash'); } }
   }
 }
-$('#custPane').addEventListener('click', e => { const b = e.target.closest('[data-edit-cust]'); if (b) editCust(Store.cust.find(r => r.id === b.dataset.editCust)); });
+$('#custPane').addEventListener('click', e => {
+  if (e.target.closest('[data-addmodel]')) return editModel(route.id, '');
+  const md = e.target.closest('[data-model]'); if (md) return editModel(route.id, md.dataset.model); const b = e.target.closest('[data-edit-cust]'); if (b) editCust(Store.cust.find(r => r.id === b.dataset.editCust)); });
 // 客戶選單：從列表點選，也可以搜尋或新增
 // 通用的列表選單：可搜尋、可新增。items: [{ v: 值, sub: 小字, icon: 圖示 }]
 function pickFrom({ title, items, current, placeholder, newText = v => `＋ 新增「${v}」`, empty = '還沒有資料，在上面輸入就能新增。' }) {
@@ -423,7 +479,7 @@ function paintCustPick() {
   $('#custModelBtn').innerHTML = custModel ? `🛠️ ${esc(custModel)} ▾` : '🛠️ 機種 ▾';
   $('#custModelBtn').classList.toggle('chosen', !!custModel);
   $('#custPickClear').classList.toggle('hidden', !(custPicked && custPicked !== route.id) && !custModel);
-  $('#custComposer textarea').placeholder = custModel ? `輸入事件…` : cur ? `記錄「${cur}」，或先選機種再打事件` : '先選客戶、機種，再輸入事件';
+  $('#custComposer textarea').placeholder = custModel ? `輸入事件…` : cur ? `記錄「${cur}」…` : '先選客戶、機種，再輸入事件';
 }
 function editCust(rec, newFiles = [], onSaved) {
   const st = { photos: (rec.photos || []).slice(), pending: newFiles.slice(), removed: [] };
@@ -912,6 +968,7 @@ function enableDemo() {
     mk('cust', { customer: '永豐鐵工廠', text: '客戶：永豐鐵工廠，地址 台中市西屯區工業一路5號，M20x50L螺絲 30支，軸承6204 4顆', items: [{ key: '地址', value: '台中市西屯區工業一路5號' }, { name: '螺絲', spec: 'M20x50L', qty: '30', unit: '支' }, { name: '軸承', spec: '6204', qty: '4', unit: '顆' }], photos: [] }),
   ];
   Store.docs = [];
+  Store.cmod = [];
   Store.todo = [mk('todo', { text: '跟雄祥確認配重銷尺寸', done: false, doneAt: '' }), mk('todo', { text: '訂 M24 螺帽 50 顆', done: true, doneAt: nowIso() })];
   Store.mach = Parse.parseMachine('A機台 用到 M20x50L螺絲 在主軸底座 總共用到8支\nA機台 用到 軸承6204 在馬達側 2顆\nB機台 用到 M8螺帽 在底座 12顆').map(r => mk('mach', { ...r, partNo: '', note: '', photos: [] }));
   Store.loaded = true;
@@ -922,7 +979,7 @@ function enableDemo() {
     if (body.action === 'save') return body.rows.map(r => ({ ...r, id: r.id || uid(), time: r.time || nowIso(), updated: nowIso() }));
     return true;
   };
-  Api.get = async p => { if (p.action === 'img') { const c = imgCache[p.id]; if (!c) throw new Error('沒有圖'); const [h, d] = c.split(','); return { mime: h.slice(5, -7), data: d }; } return { cust: Store.cust, docs: Store.docs, mach: Store.mach, todo: Store.todo }; };
+  Api.get = async p => { if (p.action === 'img') { const c = imgCache[p.id]; if (!c) throw new Error('沒有圖'); const [h, d] = c.split(','); return { mime: h.slice(5, -7), data: d }; } return { cust: Store.cust, docs: Store.docs, mach: Store.mach, todo: Store.todo, cmod: Store.cmod }; };
 }
 
 // ── 開始 ──

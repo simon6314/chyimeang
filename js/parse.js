@@ -42,7 +42,54 @@
 
   // ── 1. 客戶紀錄 ──
   // 例：「大明機械 電話 04-2345678 耗材：濾心 2個、皮帶 A-42 1條、馬達 3HP 220V」
+  // 日期：「115.12.8」（民國）、「2026/12/8」、「12/8」→ 2026-12-08
+  function parseDate(s) {
+    const m = String(s || '').trim().match(/^(\d{2,4})\s*[./\-年]\s*(\d{1,2})\s*[./\-月]\s*(\d{1,2})\s*日?$/) || String(s || '').trim().match(/^()(\d{1,2})\s*[./\-月]\s*(\d{1,2})\s*日?$/);
+    if (!m) return '';
+    let y = m[1] ? +m[1] : new Date().getFullYear();
+    if (y < 1911) y += 1911;
+    const mo = +m[2], d = +m[3];
+    if (mo < 1 || mo > 12 || d < 1 || d > 31) return '';
+    return `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  }
+  // 一行一個欄位的寫法：
+  //   客戶 雄祥
+  //   機型 VS720-2EC
+  //   日期 115.12.8
+  //   事件 配重原68T改58T…（下一行沒有欄位名稱，就接在事件後面）
+  const EVENT_LABELS = ['事件', '內容', '說明', '處理', '維修', '問題', '狀況', '施工', '保養'];
+  const LINE_LABELS = ['客戶', '日期', '耗材', '零件', '材料', '更換', ...EVENT_LABELS, ...INFO_KEYS, '機台', '機號'];
+  const LINE_RE = new RegExp('^(' + LINE_LABELS.join('|') + ')\\s*[:：]?\\s*(.*)$');
+  function parseLines(text, currentCustomer) {
+    const lines = String(text || '').replace(/\r/g, '').split('\n').map(l => l.trim()).filter(Boolean);
+    let customer = currentCustomer || '', date = '';
+    const info = [], items = [], partText = [];
+    let last = null;
+    lines.forEach(line => {
+      const m = line.match(LINE_RE);
+      if (!m) {
+        // 沒有欄位名稱的行：接在上一個事件／備註後面
+        if (last && (EVENT_LABELS.includes(last.key) || last.key === '備註')) last.value += '\n' + line;
+        else partText.push(line);
+        return;
+      }
+      const key = m[1], val = clean(m[2]);
+      if (key === '客戶') { if (val) customer = val; last = null; return; }
+      if (key === '日期') { date = parseDate(val); if (!date && val) info.push(last = { key: '日期', value: val }); return; }
+      if (['耗材', '零件', '材料', '更換'].includes(key)) { if (val) partText.push(val); last = null; return; }
+      const k = key === '手機' ? '電話' : key === '機台' || key === '機號' ? '機型' : key;
+      info.push(last = { key: k, value: val });
+    });
+    partText.forEach(t => parseCustomer(t, customer || '-').items.forEach(i => items.push(i)));
+    return { customer, date, info: info.filter(i => i.value), items };
+  }
+  function looksLikeLines(text) {
+    const lines = String(text || '').split('\n').map(l => l.trim()).filter(Boolean);
+    return lines.length >= 2 && lines.filter(l => LINE_RE.test(l)).length >= 2;
+  }
+
   function parseCustomer(text, currentCustomer) {
+    if (looksLikeLines(text)) return parseLines(text, currentCustomer);
     let t = clean(String(text || '').replace(/\r/g, '').replace(/\n+/g, '，'));
     let customer = '';
     let m = t.match(/^客戶\s*[:：]?\s*([^\s，,、；;：:]+)\s*[，,、；;：:]?\s*/);
@@ -65,7 +112,7 @@
       if (!ns.name) return;
       items.push({ name: ns.name, spec: ns.spec, qty: q.qty, unit: q.unit });
     });
-    return { customer, info, items };
+    return { customer, date: '', info, items };
   }
 
   // ── 3. 機台零件 ──
@@ -98,6 +145,6 @@
     return rows;
   }
 
-  const api = { parseCustomer, parseMachine, splitNameSpec, takeQty };
+  const api = { parseCustomer, parseMachine, splitNameSpec, takeQty, parseDate, EVENT_LABELS };
   if (typeof module !== 'undefined') module.exports = api; else root.Parse = api;
 })(this);

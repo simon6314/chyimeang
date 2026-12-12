@@ -126,6 +126,9 @@ qInput.addEventListener('input', () => { clearTimeout(qTimer); qTimer = setTimeo
 $('#qClear').addEventListener('click', () => { qInput.value = ''; $('#qClear').classList.add('hidden'); renderSearch(); qInput.focus(); });
 $('#scope').addEventListener('click', e => { const b = e.target.closest('[data-s]'); if (!b) return; searchScope = b.dataset.s; $$('#scope button').forEach(x => x.classList.toggle('on', x === b)); renderSearch(); });
 
+const isEvent = k => Parse.EVENT_LABELS.includes(k);
+const MULTI_INFO = ['機型', '型號', '序號'];
+const recEvent = r => (r.items || []).filter(i => i.key && isEvent(i.key));
 function custHit(r, q) {
   const items = (r.items || []).filter(i => !i.key);
   const tokens = tokenize(q);
@@ -134,7 +137,8 @@ function custHit(r, q) {
   return `<a class="hit" href="#cust/${encodeURIComponent(r.customer)}" data-rec="${esc(r.id)}">
     <div class="hit-top"><b>${highlight(r.customer || '（未填客戶）', q)}</b><small>${fmtDay(r.time)}</small></div>
     ${show.length ? `<div class="chips">${show.map(i => `<span class="chip">${highlight(itemText(i), q)}</span>`).join('')}${items.length > show.length ? `<span class="chip more">+${items.length - show.length}</span>` : ''}</div>` : ''}
-    <p class="hit-text">${highlight(r.text, q)}</p>
+    ${(r.items || []).some(i => i.key && !isEvent(i.key) && MULTI_INFO.includes(i.key)) ? `<div class="chips">${r.items.filter(i => i.key && MULTI_INFO.includes(i.key)).map(i => `<span class="chip info">${esc(i.key)} ${highlight(i.value, q)}</span>`).join('')}</div>` : ''}
+    <p class="hit-text">${highlight(recEvent(r).map(i => i.value).join(' ') || r.text, q)}</p>
     ${r.photos && r.photos.length ? `<small class="muted">📷 ${r.photos.length} 張照片</small>` : ''}</a>`;
 }
 function docHit(d, q) {
@@ -269,7 +273,12 @@ function custProfile(recs) {
   const info = {}, parts = {}, photos = [];
   sorted.forEach(r => {
     (r.items || []).forEach(it => {
-      if (it.key) { info[it.key] = it.value; return; }
+      if (it.key) {
+        if (isEvent(it.key) || it.key === '日期') return;   // 事件留在每筆紀錄裡，不算客戶資料
+        if (MULTI_INFO.includes(it.key)) { const a = info[it.key] = (info[it.key] || '').split('、').filter(Boolean); if (!a.includes(it.value)) a.push(it.value); info[it.key] = a.join('、'); }
+        else info[it.key] = it.value;
+        return;
+      }
       const k = norm(it.name + '|' + it.spec);
       const p = parts[k] || (parts[k] = { name: it.name, spec: it.spec, times: 0, qty: '', unit: '', last: '' });
       p.times++; if (it.qty) { p.qty = it.qty; p.unit = it.unit || ''; } p.last = r.time;
@@ -306,16 +315,18 @@ function renderCust() {
     pane.innerHTML = `<div class="pane-head"><a class="back" href="#cust">‹ 客戶列表</a></div>
       <div class="profile"><div class="avatar lg">${esc([...name][0] || '?')}</div><div><h2>${esc(name)}</h2><small class="muted">${recs.length} 筆紀錄 · 最後更新 ${fmtDay(recs[0] && recs[0].time)}</small></div></div>
       ${Object.keys(p.info).length ? `<div class="box"><h3>客戶資料</h3><dl class="info">${Object.entries(p.info).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${/電話|手機|市話/.test(k) ? `<a href="tel:${esc(v.replace(/[^\d+]/g, ''))}">${esc(v)}</a>` : esc(v)}</dd>`).join('')}</dl></div>` : ''}
-      <div class="box"><h3>零件・耗材清單 <small>${p.parts.length}</small></h3>
+      <div class="box${p.parts.length ? "" : " hidden"}"><h3>零件・耗材清單 <small>${p.parts.length}</small></h3>
         ${p.parts.length ? `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>名稱</th><th>規格</th><th>數量</th><th>次數</th><th>最後</th></tr></thead><tbody>
         ${p.parts.map(x => `<tr><td><b>${esc(x.name)}</b></td><td>${esc(x.spec)}</td><td>${esc(x.qty)}${esc(x.unit)}</td><td>${x.times}</td><td>${fmtDay(x.last)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">還沒有零件紀錄</p>'}
       </div>
       ${p.photos.length ? `<div class="box"><h3>照片 <small>${p.photos.length}</small></h3>${photoStrip(p.photos, 300)}</div>` : ''}
       <h3 class="sec-title">紀錄</h3>
       <div class="timeline">${recs.map(r => `<div class="bubble" id="rec-${esc(r.id)}">
-        <div class="b-top"><small>${fmtDate(r.time)}</small><span><button type="button" class="link" data-edit-cust="${esc(r.id)}">編輯</button></span></div>
-        ${r.text ? `<p>${esc(r.text)}</p>` : ''}
-        ${(r.items || []).length ? `<div class="chips">${r.items.map(i => i.key ? `<span class="chip info">${esc(i.key)}：${esc(i.value)}</span>` : `<span class="chip">${esc(itemText(i))}</span>`).join('')}</div>` : ''}
+        <div class="b-top"><small>📅 ${fmtDay(r.time)}</small><span><button type="button" class="link" data-edit-cust="${esc(r.id)}">編輯</button></span></div>
+        ${(r.items || []).some(i => i.key && !isEvent(i.key)) ? `<div class="chips">${r.items.filter(i => i.key && !isEvent(i.key)).map(i => `<span class="chip info">${esc(i.key)}：${esc(i.value)}</span>`).join('')}</div>` : ''}
+        ${recEvent(r).map(i => `<div class="event"><b>${esc(i.key)}</b><p>${esc(i.value)}</p></div>`).join('') || (r.text ? `<p>${esc(r.text)}</p>` : '')}
+        ${(r.items || []).some(i => !i.key) ? `<div class="chips">${r.items.filter(i => !i.key).map(i => `<span class="chip">${esc(itemText(i))}</span>`).join('')}</div>` : ''}
+        ${recEvent(r).length && r.text ? `<details class="orig-d"><summary>原文</summary><p>${esc(r.text)}</p></details>` : ''}
         ${photoStrip(r.photos)}</div>`).join('')}</div>`;
     const focus = sessionStorage.getItem('cm_focus');
     if (focus) { sessionStorage.removeItem('cm_focus'); const el = document.getElementById('rec-' + focus); if (el) { setTimeout(() => el.scrollIntoView({ block: 'center' }), 50); el.classList.add('flash'); } }
@@ -352,7 +363,7 @@ composer($('#custComposer'), {
     // 選了客戶又在開頭打了客戶名字，就把名字拿掉
     if (cur && text.startsWith(cur)) text = text.slice(cur.length).replace(/^[\s，,：:、]+/, '');
     const parsed = Parse.parseCustomer(text, cur);
-    editCust({ id: '', customer: parsed.customer, text, items: [...parsed.info, ...parsed.items], photos: [] }, files, () => { reset(); });
+    editCust({ id: '', customer: parsed.customer, date: parsed.date, text, items: [...parsed.info, ...parsed.items], photos: [] }, files, () => { reset(); });
   },
 });
 (function () {
@@ -372,13 +383,17 @@ function paintCustPick() {
 }
 function editCust(rec, newFiles = [], onSaved) {
   const st = { photos: (rec.photos || []).slice(), pending: newFiles.slice(), removed: [] };
-  let info = (rec.items || []).filter(i => i.key).map(i => ({ ...i }));
+  let info = (rec.items || []).filter(i => i.key && !isEvent(i.key)).map(i => ({ ...i }));
+  let evKey = (recEvent(rec)[0] || {}).key || '事件';
+  let event = recEvent(rec).map(i => i.value).join('\n');
+  let date = rec.date || String(rec.time || '').slice(0, 10) || nowIso().slice(0, 10);
   let items = (rec.items || []).filter(i => !i.key).map(i => ({ ...i }));
   const names = customers().map(c => c.name);
   const isNew = !rec.id;
   const collect = () => {
     const s = $('#sheet');
     rec.customer = $('#fCust', s).value.trim(); rec.text = $('#fText', s).value.trim();
+    date = $('#fDate', s).value || date; event = $('#fEvent', s).value.trim();
     info = $$('[data-info]', s).map(r => ({ key: $('[data-k=key]', r).value.trim(), value: $('[data-k=value]', r).value.trim() })).filter(i => i.key && i.value);
     items = $$('[data-item]', s).map(r => ({ name: $('[data-k=name]', r).value.trim(), spec: $('[data-k=spec]', r).value.trim(), qty: $('[data-k=qty]', r).value.trim(), unit: $('[data-k=unit]', r).value.trim() })).filter(i => i.name || i.spec);
   };
@@ -388,7 +403,9 @@ function editCust(rec, newFiles = [], onSaved) {
       <p class="muted small">我把你打的內容整理成下面的欄位，哪裡不對直接改。</p>
       <div class="field"><label>客戶</label><input type="hidden" id="fCust" value="${esc(rec.customer)}">
         <button type="button" class="pick-field${rec.customer ? '' : ' empty'}" data-pickcust>${rec.customer ? `<span class="avatar sm">${esc([...rec.customer][0])}</span><b>${esc(rec.customer)}</b>${names.includes(rec.customer) ? '' : '<em class="new-tag">新客戶</em>'}` : '<span>點這裡選擇客戶</span>'}<i>▾</i></button></div>
-      <div class="field"><label>客戶資料 <small class="muted">電話、地址、聯絡人…</small></label>
+      <div class="field two-col"><div><label>日期</label><input type="date" id="fDate" value="${esc(date)}"></div><div></div></div>
+      <div class="field"><label>${esc(evKey)} <small class="muted">發生什麼事、做了什麼</small></label><textarea id="fEvent" rows="3" placeholder="例：配重原68T改58T，配重銷跟著修改">${esc(event)}</textarea></div>
+      <div class="field"><label>客戶資料 <small class="muted">機型、電話、地址、聯絡人…</small></label>
         <div class="rows">${info.map((i, n) => `<div class="erow two" data-info><input data-k="key" value="${esc(i.key)}" placeholder="項目"><input data-k="value" value="${esc(i.value)}" placeholder="內容"><button type="button" class="rm" data-rmrow aria-label="刪除">✕</button></div>`).join('')}</div>
         <button type="button" class="add" data-addinfo>＋ 客戶資料</button></div>
       <div class="field"><label>零件・耗材 <small class="muted">${items.length} 項</small></label>
@@ -420,7 +437,10 @@ function editCust(rec, newFiles = [], onSaved) {
       try {
         const ids = await uploadPhotos(st.pending, 'cust', rec.customer);
         busy(true, '儲存中…');
-        const row = { id: rec.id || '', time: rec.time || '', customer: rec.customer, text: rec.text, items: [...info, ...items], photos: [...st.photos, ...ids] };
+        // 日期用你填的那天，時間沿用原本的（新紀錄用現在時間），同一天的紀錄才排得出先後
+        const hms = (String(rec.time || '').split('T')[1] || nowIso().split('T')[1]);
+        const evItems = event ? [{ key: evKey, value: event }] : [];
+        const row = { id: rec.id || '', time: `${date}T${hms}`, customer: rec.customer, text: rec.text, items: [...info, ...evItems, ...items], photos: [...st.photos, ...ids] };
         await withAuth(() => Store.save('cust', [row]));
         if (st.removed.length) Api.post({ action: 'trashFiles', fileIds: st.removed }).catch(() => {});
         closeModal(); if (onSaved) onSaved();

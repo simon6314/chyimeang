@@ -298,3 +298,12 @@ img, iframe { max-width: 100%; }
 .pk-item i { font-style: normal; color: var(--main2); font-weight: 700; }
 .pk-item.new { color: var(--main2); font-weight: 700; border: 1px dashed #b9c6d8; justify-content: center; }
 body[data-tab=cust] main { padding-bottom: calc(var(--tab-h) + 140px + env(safe-area-inset-bottom)); }
+
+/* 事件 */
+.event { margin-top: 8px; background: #fff8eb; border-left: 3px solid var(--accent); border-radius: 0 10px 10px 0; padding: 6px 10px; }
+.event b { font-size: 12.5px; color: #9a5b00; }
+.event p { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.orig-d { margin-top: 6px; }
+.orig-d summary { cursor: pointer; color: var(--muted); font-size: 12.5px; }
+.orig-d p { color: var(--ink2); font-size: 13px; white-space: pre-wrap; }
+.hit-text { white-space: pre-line; }

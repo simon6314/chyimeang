@@ -280,6 +280,9 @@ function custProfile(recs) {
 }
 let custFilter = '';
 function renderCust() {
+  // 換到別的客戶頁面時，輸入框的客戶跟著換
+  if (renderCust.last !== route.id) { custPicked = ''; renderCust.last = route.id; }
+  paintCustPick();
   const pane = $('#custPane');
   const name = route.id;
   if (!name) {
@@ -319,13 +322,54 @@ function renderCust() {
   }
 }
 $('#custPane').addEventListener('click', e => { const b = e.target.closest('[data-edit-cust]'); if (b) editCust(Store.cust.find(r => r.id === b.dataset.editCust)); });
+// 客戶選單：從列表點選，也可以搜尋或新增
+function pickCustomer(current) {
+  return new Promise(ok => {
+    const list = customers();
+    const d = dialog(`<div class="sheet-head"><h3>選擇客戶</h3><button type="button" class="x" data-pv="__cancel" aria-label="關閉">✕</button></div>
+      <input type="search" id="pkQ" placeholder="搜尋或輸入新客戶名稱" autocomplete="off">
+      <div class="pk-list" id="pkList"></div>`);
+    d.classList.add('picker');
+    const paint = () => {
+      const q = $('#pkQ').value.trim();
+      const shown = q ? rank(list, q, c => [[c.name, 1]]).full : list;
+      const exact = list.some(c => norm(c.name) === norm(q));
+      $('#pkList').innerHTML = (q && !exact ? `<button type="button" class="pk-item new" data-pv="${esc(q)}">＋ 新增客戶「${esc(q)}」</button>` : '')
+        + shown.map(c => `<button type="button" class="pk-item${c.name === current ? ' on' : ''}" data-pv="${esc(c.name)}"><span class="avatar sm">${esc([...c.name][0] || '?')}</span><span><b>${highlight(c.name, q)}</b><small class="muted">${c.recs.length} 筆 · ${fmtDay(c.last)}</small></span>${c.name === current ? '<i>✓</i>' : ''}</button>`).join('')
+        + (!q && !list.length ? '<p class="muted small" style="padding:10px">還沒有客戶，在上面輸入名稱就能新增。</p>' : '');
+    };
+    paint();
+    $('#pkQ').addEventListener('input', paint);
+    $('#pkQ').addEventListener('keydown', e => { if (e.key === 'Enter' && $('#pkQ').value.trim()) { const first = $('#pkList [data-pv]'); closeDialog(); ok(first ? first.dataset.pv : $('#pkQ').value.trim()); } });
+    d.addEventListener('click', e => { const b = e.target.closest('[data-pv]'); if (!b) return; closeDialog(); ok(b.dataset.pv === '__cancel' ? null : b.dataset.pv); });
+  });
+}
+let custPicked = '';   // 輸入框上方選好的客戶（空白＝從打的字判斷）
 composer($('#custComposer'), {
-  placeholder: '打一段話記錄，例：大明機械 耗材：濾心 2個、皮帶 A-42 1條',
+  placeholder: '打一段話記錄，例：耗材：濾心 2個、皮帶 A-42 1條',
   onSend: (text, files, reset) => {
-    const parsed = Parse.parseCustomer(text, route.tab === 'cust' ? route.id : '');
-    editCust({ id: '', customer: parsed.customer, text, items: [...parsed.info, ...parsed.items], photos: [] }, files, reset);
+    const cur = custPicked || (route.tab === 'cust' ? route.id : '');
+    // 選了客戶又在開頭打了客戶名字，就把名字拿掉
+    if (cur && text.startsWith(cur)) text = text.slice(cur.length).replace(/^[\s，,：:、]+/, '');
+    const parsed = Parse.parseCustomer(text, cur);
+    editCust({ id: '', customer: parsed.customer, text, items: [...parsed.info, ...parsed.items], photos: [] }, files, () => { reset(); });
   },
 });
+(function () {
+  const bar = document.createElement('div');
+  bar.className = 'comp-pick';
+  bar.innerHTML = '<span class="muted">客戶</span><button type="button" id="custPickBtn"></button><button type="button" class="link hidden" id="custPickClear">改成從文字判斷</button>';
+  $('#custComposer').prepend(bar);
+  $('#custPickBtn').addEventListener('click', async () => { const v = await pickCustomer(custPicked || route.id); if (v != null) { custPicked = v; paintCustPick(); } });
+  $('#custPickClear').addEventListener('click', () => { custPicked = ''; paintCustPick(); });
+})();
+function paintCustPick() {
+  const cur = custPicked || (route.tab === 'cust' ? route.id : '');
+  $('#custPickBtn').innerHTML = cur ? `👤 ${esc(cur)} ▾` : '從列表選擇 ▾';
+  $('#custPickBtn').classList.toggle('chosen', !!cur);
+  $('#custPickClear').classList.toggle('hidden', !custPicked || custPicked === route.id);
+  $('#custComposer textarea').placeholder = cur ? `記錄「${cur}」：濾心 2個、皮帶 1條…` : '先選客戶，或直接打「客戶名 零件…」';
+}
 function editCust(rec, newFiles = [], onSaved) {
   const st = { photos: (rec.photos || []).slice(), pending: newFiles.slice(), removed: [] };
   let info = (rec.items || []).filter(i => i.key).map(i => ({ ...i }));
@@ -342,7 +386,8 @@ function editCust(rec, newFiles = [], onSaved) {
   const paint = () => {
     const s = openModal(`<div class="sheet-head"><h3>${isNew ? '確認後存檔' : '編輯紀錄'}</h3><button type="button" class="x" data-close aria-label="關閉">✕</button></div>
       <p class="muted small">我把你打的內容整理成下面的欄位，哪裡不對直接改。</p>
-      <div class="field"><label>客戶</label><input id="fCust" list="custNames" value="${esc(rec.customer)}" placeholder="客戶名稱"><datalist id="custNames">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist></div>
+      <div class="field"><label>客戶</label><input type="hidden" id="fCust" value="${esc(rec.customer)}">
+        <button type="button" class="pick-field${rec.customer ? '' : ' empty'}" data-pickcust>${rec.customer ? `<span class="avatar sm">${esc([...rec.customer][0])}</span><b>${esc(rec.customer)}</b>${names.includes(rec.customer) ? '' : '<em class="new-tag">新客戶</em>'}` : '<span>點這裡選擇客戶</span>'}<i>▾</i></button></div>
       <div class="field"><label>客戶資料 <small class="muted">電話、地址、聯絡人…</small></label>
         <div class="rows">${info.map((i, n) => `<div class="erow two" data-info><input data-k="key" value="${esc(i.key)}" placeholder="項目"><input data-k="value" value="${esc(i.value)}" placeholder="內容"><button type="button" class="rm" data-rmrow aria-label="刪除">✕</button></div>`).join('')}</div>
         <button type="button" class="add" data-addinfo>＋ 客戶資料</button></div>
@@ -359,6 +404,7 @@ function editCust(rec, newFiles = [], onSaved) {
   const repaint = () => { collect(); paint(); };
   bindPhotoEditor(s0, st, repaint);
   s0.addEventListener('click', async e => {
+    if (e.target.closest('[data-pickcust]')) { collect(); const v = await pickCustomer(rec.customer); if (v != null) { rec.customer = v; paint(); } return; }
     if (e.target.closest('[data-addinfo]')) { collect(); info.push({ key: '', value: '' }); paint(); }
     if (e.target.closest('[data-additem]')) { collect(); items.push({ name: '', spec: '', qty: '', unit: '' }); paint(); }
     const rm = e.target.closest('[data-rmrow]'); if (rm) { rm.parentElement.remove(); }
@@ -370,7 +416,7 @@ function editCust(rec, newFiles = [], onSaved) {
     }
     if (e.target.closest('[data-save]')) {
       collect();
-      if (!rec.customer) { toast('請填客戶名稱'); $('#fCust').focus(); return; }
+      if (!rec.customer) { toast('請選擇客戶'); const v = await pickCustomer(''); if (v) { rec.customer = v; paint(); } return; }
       try {
         const ids = await uploadPhotos(st.pending, 'cust', rec.customer);
         busy(true, '儲存中…');

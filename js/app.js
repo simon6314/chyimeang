@@ -107,7 +107,7 @@ function parseHash() {
   return { tab: ['search', 'cust', 'docs', 'mach'].includes(tab) ? tab : 'search', id: rest.join('/') };
 }
 function go(tab, id = '') { location.hash = '#' + tab + (id ? '/' + encodeURIComponent(id) : ''); }
-window.addEventListener('hashchange', () => { route = parseHash(); render(); window.scrollTo(0, 0); });
+window.addEventListener('hashchange', () => { if (!$('#modal').classList.contains('hidden')) closeModal(); closeLightbox(); route = parseHash(); render(); window.scrollTo(0, 0); });
 function render() {
   route = parseHash();
   ['search', 'cust', 'docs', 'mach'].forEach(t => $('#v-' + t).classList.toggle('hidden', t !== route.tab));

@@ -250,3 +250,29 @@ img.broken { opacity: .3; }
 input[type=search]::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
 .erow.fn { grid-template-columns: 1fr auto; }
 .fsz { white-space: nowrap; }
+
+/* 手機螢幕適應：不讓任何東西撐出畫面、輸入框不會被 iPhone 自動放大、鍵盤打開時視窗不被擠掉 */
+html, body { overflow-x: clip; max-width: 100%; }
+main, .pane, .cards, .hits, .box, .card, .hit, .cc-main, .bubble { min-width: 0; max-width: 100%; }
+.hit-top b, .cc-main b, .chip, .bubble p, .doc-meta b, .info dd, .tbl td { overflow-wrap: anywhere; }
+.sheet { max-height: 92dvh; }
+img, iframe { max-width: 100%; }
+@media (max-width: 759px) {
+  input, textarea, select { font-size: 16px !important; }
+  .search-hero h1 { font-size: 18px; }
+  .pane-head h2 { font-size: 18px; }
+  .pane-head { flex-wrap: wrap; }
+  .tbl { font-size: 13.5px; }
+  .tbl th, .tbl td { padding: 8px 6px; }
+  .sync { max-width: 42vw; overflow: hidden; text-overflow: ellipsis; }
+  .sync span { overflow: hidden; text-overflow: ellipsis; }
+  .doc-view iframe { height: 55dvh; }
+  .lb-img { padding: 56px 4px 64px; }
+}
+@media (max-width: 360px) {
+  main { padding-left: 10px; padding-right: 10px; }
+  .stats { gap: 6px; }
+  .stats b { font-size: 22px; }
+  .brand b { font-size: 15px; }
+  .top { gap: 8px; padding: 0 10px; }
+}

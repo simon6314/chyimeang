@@ -481,6 +481,28 @@ function paintCustPick() {
   $('#custPickClear').classList.toggle('hidden', !(custPicked && custPicked !== route.id) && !custModel);
   $('#custComposer textarea').placeholder = custModel ? `輸入事件…` : cur ? `記錄「${cur}」…` : '先選客戶、機種，再輸入事件';
 }
+// 零件／耗材選單：所有客戶填過的（不分客戶），再加上機台零件裡的品名
+function pickItem(current) {
+  const map = {};
+  Store.cust.forEach(r => (r.items || []).forEach(i => {
+    if (i.key || !i.name) return;
+    const label = [i.name, i.spec].filter(Boolean).join(' ');
+    const k = norm(label);
+    const m = map[k] || (map[k] = { v: label, name: i.name, spec: i.spec || '', unit: '', n: 0, cs: new Set(), icon: '🔩', sq: true });
+    m.n++; m.cs.add(r.customer); if (i.unit) m.unit = i.unit;
+  }));
+  const items = Object.values(map).sort((a, b) => b.n - a.n).map(m => ({ ...m, sub: `用過 ${m.n} 次 · ${[...m.cs].slice(0, 3).join('、')}${m.cs.size > 3 ? '…' : ''}` }));
+  const seen = new Set(items.map(i => norm(i.v)));
+  // 機台零件的品名（例如「M20x50L螺絲」）也拆成名稱＋規格，跟客戶填過的「螺絲 M20x50L」視為同一個
+  Store.mach.forEach(r => {
+    if (!r.part) return;
+    const ns = Parse.splitNameSpec(r.part), label = [ns.name, ns.spec].filter(Boolean).join(' ');
+    if (seen.has(norm(label))) return; seen.add(norm(label));
+    items.push({ v: label, name: ns.name, spec: ns.spec, unit: '', icon: '🛠️', sq: true, sub: `機台零件${r.partNo ? ' · 料號 ' + r.partNo : ''}` });
+  });
+  return pickFrom({ title: '選擇零件／耗材', items, current, placeholder: '搜尋或輸入新的零件、耗材', newText: v => `＋ 新增「${v}」` })
+    .then(v => { if (v == null) return null; const hit = items.find(i => i.v === v); if (hit) return hit; const ns = Parse.splitNameSpec(v); return { name: ns.name || v, spec: ns.spec, unit: '' }; });
+}
 function editCust(rec, newFiles = [], onSaved) {
   const st = { photos: (rec.photos || []).slice(), pending: newFiles.slice(), removed: [] };
   let info = (rec.items || []).filter(i => i.key && !isEvent(i.key)).map(i => ({ ...i }));
@@ -497,7 +519,7 @@ function editCust(rec, newFiles = [], onSaved) {
     rec.customer = $('#fCust', s).value.trim(); rec.text = $('#fText', s).value.trim();
     date = $('#fDate', s).value || date; event = $('#fEvent', s).value.trim();
     info = $$('[data-info]', s).map(r => ({ key: $('[data-k=key]', r).value.trim(), value: $('[data-k=value]', r).value.trim() })).filter(i => i.key && i.value);
-    items = $$('[data-item]', s).map(r => ({ name: $('[data-k=name]', r).value.trim(), spec: $('[data-k=spec]', r).value.trim(), qty: $('[data-k=qty]', r).value.trim(), unit: $('[data-k=unit]', r).value.trim() })).filter(i => i.name || i.spec);
+    items = $$('[data-item]', s).map(r => ({ name: $('[data-k=name]', r).value.trim(), spec: $('[data-k=spec]', r).value.trim(), qty: $('[data-k=qty]', r).value.trim(), unit: $('[data-k=unit]', r).value.trim() }));
   };
   let painted = false;
   const paint = () => {
@@ -512,7 +534,7 @@ function editCust(rec, newFiles = [], onSaved) {
         <div class="rows">${info.map((i, n) => `<div class="erow two" data-info><input data-k="key" value="${esc(i.key)}" placeholder="項目"><input data-k="value" value="${esc(i.value)}" placeholder="內容"><button type="button" class="rm" data-rmrow aria-label="刪除">✕</button></div>`).join('')}</div>
         <button type="button" class="add" data-addinfo>＋ 客戶資料</button></div>
       <div class="field"><label>零件・耗材 <small class="muted">${items.length} 項</small></label>
-        <div class="rows">${items.map(i => `<div class="erow" data-item><input data-k="name" value="${esc(i.name)}" placeholder="名稱"><input data-k="spec" value="${esc(i.spec)}" placeholder="規格／型號"><input data-k="qty" value="${esc(i.qty)}" placeholder="數量" inputmode="decimal"><input data-k="unit" value="${esc(i.unit)}" placeholder="單位"><button type="button" class="rm" data-rmrow aria-label="刪除">✕</button></div>`).join('')}</div>
+        <div class="rows">${items.map((i, ii) => `<div class="erow" data-item><input type="hidden" data-k="name" value="${esc(i.name)}"><button type="button" class="pick-field sm${i.name ? '' : ' empty'}" data-pickitem="${ii}">${i.name ? `<b>${esc(i.name)}</b>` : '<span>名稱</span>'}<i>▾</i></button><input data-k="spec" value="${esc(i.spec)}" placeholder="規格／型號"><input data-k="qty" value="${esc(i.qty)}" placeholder="數量" inputmode="decimal"><input data-k="unit" value="${esc(i.unit)}" placeholder="單位"><button type="button" class="rm" data-rmrow aria-label="刪除">✕</button></div>`).join('')}</div>
         <button type="button" class="add" data-additem>＋ 零件／耗材</button></div>
       <div class="field"><label>原文／備註</label><textarea id="fText" rows="3">${esc(rec.text)}</textarea></div>
       ${photoEditor(st.photos, st.pending)}
@@ -527,7 +549,20 @@ function editCust(rec, newFiles = [], onSaved) {
     if (e.target.closest('[data-pickmodel]')) { collect(); const v = await pickModel(rec.customer, model); if (v != null) { model = v; paint(); } return; }
     if (e.target.closest('[data-pickcust]')) { collect(); const v = await pickCustomer(rec.customer); if (v != null) { rec.customer = v; paint(); } return; }
     if (e.target.closest('[data-addinfo]')) { collect(); info.push({ key: '', value: '' }); paint(); }
-    if (e.target.closest('[data-additem]')) { collect(); items.push({ name: '', spec: '', qty: '', unit: '' }); paint(); }
+    if (e.target.closest('[data-additem]')) {
+      collect();
+      const v = await pickItem('');
+      if (v) { items.push({ name: v.name, spec: v.spec, qty: '', unit: v.unit || '' }); paint(); setTimeout(() => { const q = $$('[data-item] [data-k=qty]'); if (q.length) q[q.length - 1].focus(); }, 50); }
+      return;
+    }
+    const pi = e.target.closest('[data-pickitem]');
+    if (pi) {
+      collect();
+      const it = items[+pi.dataset.pickitem];
+      const v = await pickItem(it.name);
+      if (v) { it.name = v.name; if (v.spec || !it.spec) it.spec = v.spec; if (!it.unit) it.unit = v.unit || ''; paint(); }
+      return;
+    }
     const rm = e.target.closest('[data-rmrow]'); if (rm) { rm.parentElement.remove(); }
     if (e.target.closest('[data-del]')) {
       if (!(await confirmBox('確定刪除這筆紀錄？照片會一起移到 Drive 垃圾桶。'))) return;
@@ -543,6 +578,7 @@ function editCust(rec, newFiles = [], onSaved) {
         busy(true, '儲存中…');
         // 日期用你填的那天，時間沿用原本的（新紀錄用現在時間），同一天的紀錄才排得出先後
         const hms = (String(rec.time || '').split('T')[1] || nowIso().split('T')[1]);
+        items = items.filter(i => i.name || i.spec);
         const evItems = event ? [{ key: evKey, value: event }] : [];
         const row = { id: rec.id || '', time: `${date}T${hms}`, customer: rec.customer, text: rec.text, items: [...(model ? [{ key: '機型', value: model }] : []), ...info, ...evItems, ...items], photos: [...st.photos, ...ids] };
         await withAuth(() => Store.save('cust', [row]));

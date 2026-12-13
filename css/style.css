@@ -429,3 +429,27 @@ tr[data-model]:hover td { background: #f7f9fc; }
   .pm > div span { color: var(--ink2); overflow-wrap: anywhere; }
   .pm .qty { margin-left: auto; font-style: normal; }
 }
+
+/* 機台零件：一個位置裡的每一組 */
+.sub-set { cursor: pointer; }
+.sub-set.multi { border-top: 1px dashed var(--line); padding-top: 10px; margin-top: 10px; }
+.sub-set.multi:first-of-type { border-top: 0; margin-top: 0; padding-top: 0; }
+.ss-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.ss-head b { font-size: 14px; color: var(--main); }
+.ss-note { margin: 8px 0 0; background: #fffaf0; border-left: 3px solid var(--accent); border-radius: 0 8px 8px 0; padding: 6px 10px; font-size: 13.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sub-set .photos { margin-top: 8px; }
+/* 編輯視窗裡的每一組 */
+.mset { border: 1px solid #d9e1ec; border-radius: 16px; padding: 12px; margin-bottom: 14px; background: #fafbfd; box-shadow: 0 2px 8px -6px rgba(16,24,40,.3); scroll-margin-top: 60px; }
+.mset-title { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; padding: 0; }
+.mset-title b { color: var(--ink); font-size: 15px; }
+.mset-title .rm { margin-left: auto; }
+.ms-no { width: 24px; height: 24px; border-radius: 50%; background: var(--main); color: #fff; font-size: 13px; font-weight: 700; display: grid; place-items: center; flex: none; }
+.ms-top { margin-bottom: 10px; }
+.ms-top label { display: block; font-size: 12.5px; font-weight: 700; color: var(--ink2); margin-bottom: 4px; }
+.mset .plist { margin-bottom: 4px; }
+.ms-extra { margin-top: 10px; padding-top: 10px; border-top: 1px dashed #d9e1ec; display: grid; gap: 6px; }
+.ms-extra > label { font-size: 12.5px; font-weight: 700; color: var(--ink2); }
+.ms-extra textarea { min-height: 44px; }
+.add-ph { line-height: 1.2; }
+.add-set { width: 100%; padding: 12px; font-size: 15px; font-weight: 700; margin: 0 0 4px; }
+@media (max-width: 520px) { .ms-top { grid-template-columns: 1fr 1fr; } }

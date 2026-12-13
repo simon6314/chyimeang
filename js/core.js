@@ -127,7 +127,7 @@ function rank(list, query, fieldsOf) {
 }
 const itemText = it => [it.name, it.spec, it.qty ? it.qty + (it.unit || '') : ''].filter(Boolean).join(' ');
 const Fields = {
-  cust: r => [[r.customer, 3], [(r.items || []).filter(i => !i.key).map(itemText).join('、'), 2], [(r.items || []).filter(i => i.key).map(i => i.key + i.value).join(' '), 1], [r.text, 1]],
+  cust: r => [[r.customer, 3], [(r.items || []).filter(i => !i.key).map(i => itemText(i) + ' ' + (i.partNo || '')).join('、'), 2], [(r.items || []).filter(i => i.key).map(i => i.key + i.value).join(' '), 1], [r.text, 1]],
   docs: d => [[d.name, 3], [d.tags, 2], [d.category, 2], [d.fileName, 1]],
   // 同一組的原文包含其他零件，所以有分組的資料不比對原文，不然搜一個料號會跑出整組
   todo: t => [[t.text, 3]],

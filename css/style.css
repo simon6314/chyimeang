@@ -379,3 +379,53 @@ tr[data-model]:hover td { background: #f7f9fc; }
 .erow .pick-field.sm { min-height: 38px; padding: 6px 9px; font-size: 14px; }
 .erow .pick-field b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 520px) { .erow .pick-field { grid-column: 1; } }
+
+/* 客戶的機台（機種＋專案代號） */
+.units { padding-bottom: 6px; }
+.u-head, .u-row { display: grid; grid-template-columns: 1.4fr 1fr 1fr 16px; gap: 8px; align-items: center; }
+.u-head { padding: 0 10px 6px; color: var(--muted); font-size: 12.5px; border-bottom: 1px solid var(--line); }
+.u-head::after { content: ''; }
+.unit { border-bottom: 1px solid #eef1f5; }
+.unit:last-child { border-bottom: 0; }
+.u-row { width: 100%; text-align: left; border: 0; border-radius: 10px; background: none; padding: 12px 10px 8px; font-weight: 400; }
+.u-row:hover { background: #f7f9fc; }
+.u-row b { overflow-wrap: anywhere; }
+.u-row > i { font-style: normal; color: var(--muted); }
+.u-sub { grid-column: 1 / -1; font-size: 12px; }
+.unit.open > .u-row { background: #eef3fa; border-radius: 10px 10px 0 0; }
+.u-body { background: #f7f9fc; border-radius: 0 0 12px 12px; padding: 10px 10px 12px; margin-bottom: 8px; }
+.u-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; font-size: 13px; color: var(--ink2); margin-bottom: 6px; }
+.u-meta b { color: var(--ink); }
+.u-meta .link { font-size: 13px; }
+.u-body h4 { margin: 12px 0 6px; font-size: 14px; display: flex; gap: 6px; align-items: center; }
+.u-body h4 small { background: #e6ecf4; color: var(--main); border-radius: 99px; padding: 0 8px; font-size: 12px; }
+.u-body .tbl-wrap { background: #fff; border-radius: 10px; border: 1px solid var(--line); margin: 0; }
+.u-body .bubble { box-shadow: none; }
+.tbl .nowrap, .nowrap { white-space: nowrap; }
+.chip .pn { font-style: normal; color: var(--main2); }
+/* 零件耗材編輯列：名稱｜規格｜✕ ／ 料號｜數量 單位 */
+.erow.it { grid-template-columns: 1fr 1fr 34px; }
+.erow.it .qu { display: grid; grid-template-columns: 1fr 64px; gap: 6px; }
+.erow.it input[data-k=partNo] { grid-column: 1; }
+.erow.it .qu { grid-column: 2; }
+.erow.it { padding-bottom: 8px; border-bottom: 1px dashed var(--line); }
+@media (min-width: 760px) {
+  .erow.it { grid-template-columns: 1.1fr 1.3fr 1fr 1.1fr 34px; border-bottom: 0; padding-bottom: 0; }
+  .erow.it input[data-k=partNo] { grid-column: 3; grid-row: 1; }
+  .erow.it .qu { grid-column: 4; grid-row: 1; }
+  .erow.it .rm { grid-column: 5; grid-row: 1; }
+}
+@media (max-width: 520px) {
+  .erow.it input[data-k=qty], .erow.it input[data-k=unit] { grid-row: auto; grid-column: auto; }
+  .erow.it .rm { grid-row: 1; grid-column: 3; }
+}
+.plist-m { display: none; }
+@media (max-width: 759px) {
+  .plist-m { display: grid; gap: 0; background: #fff; border: 1px solid var(--line); border-radius: 10px; }
+  .tbl-d { display: none; }
+  .pm { padding: 9px 12px; border-bottom: 1px solid #eef1f5; }
+  .pm:last-child { border-bottom: 0; }
+  .pm > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+  .pm > div span { color: var(--ink2); overflow-wrap: anywhere; }
+  .pm .qty { margin-left: auto; font-style: normal; }
+}

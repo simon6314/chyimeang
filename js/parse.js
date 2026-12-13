@@ -5,7 +5,7 @@
   const UNITS = '個|顆|支|組|台|臺|條|片|只|捲|卷|桶|包|盒|套|箱|瓶|罐|顆|粒|根|張|米|公尺|公分|mm|cm|m|kg|公斤|L|公升|pcs|PCS|Pcs|pc|PC|EA|ea|set|SET|入|對|副|本|件';
   const QTY_UNIT = new RegExp('(\\d+(?:\\.\\d+)?)\\s*(' + UNITS + ')(?![A-Za-z0-9])');
   const QTY_X = /(?:^|[㐀-鿿\s])[xX×＊*]\s*(\d+(?:\.\d+)?)\s*$/;
-  const INFO_KEYS = ['電話', '手機', '市話', '傳真', '地址', '聯絡人', '窗口', '統編', '統一編號', 'Email', 'email', 'E-mail', 'Line', 'LINE', '型號', '機型', '序號', '備註'];
+  const INFO_KEYS = ['電話', '手機', '市話', '傳真', '地址', '聯絡人', '窗口', '統編', '統一編號', 'Email', 'email', 'E-mail', 'Line', 'LINE', '型號', '專案代號', '專案', '工號', '機型', '序號', '備註'];
   const INFO_RE = new RegExp('^(' + INFO_KEYS.join('|') + ')\\s*[:：]?\\s*(.+)$');
   const LABEL_RE = /^(?:耗材(?:清單)?|零件(?:清單)?|材料|料件|備品|用料|更換|換|有|用|使用|需要|含|包含)\s*[:：]?\s*/;
 

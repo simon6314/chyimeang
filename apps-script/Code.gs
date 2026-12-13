@@ -19,8 +19,8 @@ const SHEETS = {
           headers: ['id', '時間', '機台', '零件', '位置', '數量', '單位', '備註', '原文', '照片', '更新時間', '料號', '組別', '每組數量', '組數'] },
   todo: { name: '待辦事項', keys: ['id', 'time', 'text', 'done', 'doneAt', 'updated'],
           headers: ['id', '建立時間', '內容', '已完成', '完成時間', '更新時間'] },
-  cmod: { name: '客戶機種', keys: ['id', 'time', 'customer', 'model', 'shipDate', 'note', 'updated'],
-          headers: ['id', '建立時間', '客戶', '機種', '出貨日期', '備註', '更新時間'] },
+  cmod: { name: '客戶機種', keys: ['id', 'time', 'customer', 'model', 'shipDate', 'note', 'updated', 'projectNo', 'orderDate'],
+          headers: ['id', '建立時間', '客戶', '機種', '出貨日期', '備註', '更新時間', '專案代號', '受訂日期'] },
 };
 const JSON_KEYS = ['items', 'photos'];
 const MAX_UPLOAD = 25 * 1024 * 1024;

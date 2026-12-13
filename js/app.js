@@ -123,7 +123,10 @@ function render() {
 // ═══════════════ 全域搜尋 ═══════════════
 const qInput = $('#q');
 let qTimer;
-qInput.addEventListener('input', () => { clearTimeout(qTimer); qTimer = setTimeout(renderSearch, 120); $('#qClear').classList.toggle('hidden', !qInput.value); });
+let qComposing = false;
+qInput.addEventListener('compositionstart', () => { qComposing = true; });
+qInput.addEventListener('compositionend', () => { qComposing = false; renderSearch(); });
+qInput.addEventListener('input', e => { $('#qClear').classList.toggle('hidden', !qInput.value); if (qComposing || e.isComposing) return; clearTimeout(qTimer); qTimer = setTimeout(renderSearch, 120); });
 $('#qClear').addEventListener('click', () => { qInput.value = ''; $('#qClear').classList.add('hidden'); renderSearch(); qInput.focus(); });
 $('#scope').addEventListener('click', e => { const b = e.target.closest('[data-s]'); if (!b) return; searchScope = b.dataset.s; $$('#scope button').forEach(x => x.classList.toggle('on', x === b)); renderSearch(); });
 
@@ -275,6 +278,21 @@ async function uploadPhotos(pending, kind, prefix) {
   return ids;
 }
 
+// 篩選框：打字時只更新下面的結果，不重建輸入框；注音選字中不篩選（iPhone 才不會直接送出注音）
+function mountFilter(pane, view, head, results, inputId, onChange, count) {
+  if (pane.dataset.view === view && $('#' + inputId, pane)) {
+    $('.f-results', pane).innerHTML = results;
+    if (count != null) { const c = $('.f-count', pane); if (c) c.textContent = count; }
+    return;
+  }
+  pane.dataset.view = view;
+  pane.innerHTML = head + `<div class="f-results">${results}</div>`;
+  const f = $('#' + inputId, pane);
+  let composing = false;
+  f.addEventListener('compositionstart', () => { composing = true; });
+  f.addEventListener('compositionend', () => { composing = false; onChange(f.value); });
+  f.addEventListener('input', e => { if (composing || e.isComposing) return; onChange(f.value); });
+}
 // ═══════════════ 1. 客戶紀錄 ═══════════════
 // 客戶 → 機台（機種＋專案代號，同一個機種可以有好幾台）→ 每一台的事件紀錄、零件耗材
 const MODEL_KEYS = ['機型', '型號', '機種'];
@@ -352,18 +370,17 @@ function renderCust() {
   if (!name) {
     const list = customers();
     const shown = custFilter ? rank(list, custFilter, c => [[c.name, 3], [c.recs.map(r => (r.items || []).map(i => i.key ? i.value : itemText(i) + ' ' + (i.partNo || '')).join(' ')).join(' ') + ' ' + Store.cmod.filter(x => x.customer === c.name).map(x => x.model + ' ' + (x.projectNo || '')).join(' '), 1]]).full : list;
-    pane.innerHTML = `<div class="pane-head"><h2>👥 客戶紀錄</h2><span class="muted">${list.length} 位客戶 · ${Store.cust.length} 筆</span></div>
-      <div class="filter"><input type="search" id="custFilter" placeholder="篩選客戶、機種、專案代號、零件…" value="${esc(custFilter)}"></div>
-      ${shown.length ? `<div class="cards">${shown.map(c => {
+    mountFilter(pane, 'custList', `<div class="pane-head"><h2>👥 客戶紀錄</h2><span class="muted f-count">${list.length} 位客戶 · ${Store.cust.length} 筆</span></div>
+      <div class="filter"><input type="search" id="custFilter" placeholder="篩選客戶、機種、專案代號、零件…" value="${esc(custFilter)}"></div>`,
+      `${shown.length ? `<div class="cards">${shown.map(c => {
         const units = custUnits(c.name, c.recs);
         return `<a class="card cust-card" href="#cust/${encodeURIComponent(c.name)}">
           <div class="avatar">${esc([...c.name][0] || '?')}</div>
           <div class="cc-main"><b>${highlight(c.name, custFilter)}</b>
           <small class="muted">${units.length} 台機台 · ${c.recs.length} 筆紀錄${c.last ? ' · ' + fmtDay(c.last) : ''}</small>
           ${units.length ? `<div class="chips">${units.slice(0, 4).map(u => `<span class="chip">🛠️ ${highlight(unitLabel(u), custFilter)}</span>`).join('')}${units.length > 4 ? `<span class="chip more">+${units.length - 4}</span>` : ''}</div>` : ''}</div></a>`;
-      }).join('')}</div>` : `<div class="empty">${custFilter ? '沒有符合的客戶' : '<b>還沒有客戶紀錄</b><br>在下面先選客戶、機台，再輸入事件。'}</div>`}`;
-    const f = $('#custFilter');
-    f.addEventListener('input', () => { custFilter = f.value; const pos = f.selectionStart; renderCust(); const nf = $('#custFilter'); nf.focus(); nf.setSelectionRange(pos, pos); });
+      }).join('')}</div>` : `<div class="empty">${custFilter ? '沒有符合的客戶' : '<b>還沒有客戶紀錄</b><br>在下面先選客戶、機台，再輸入事件。'}</div>`}`,
+      'custFilter', v => { custFilter = v; renderCust(); }, `${list.length} 位客戶 · ${Store.cust.length} 筆`);
     return;
   }
   const recs = Store.cust.filter(r => (r.customer || '（未填客戶）') === name).sort((a, b) => String(b.time).localeCompare(String(a.time)));
@@ -373,6 +390,7 @@ function renderCust() {
   // 從搜尋點進來的紀錄：自動展開它那一台
   const focus = sessionStorage.getItem('cm_focus');
   if (focus) { const fr = recs.find(r => r.id === focus); if (fr && recModel(fr)) custOpenUnit = unitKey(recModel(fr), recProj(fr)); }
+  pane.dataset.view = '';
   pane.innerHTML = `<div class="pane-head"><a class="back" href="#cust">‹ 客戶列表</a></div>
     <div class="profile"><div class="avatar lg">${esc([...name][0] || '?')}</div><div><h2>${esc(name)}</h2><small class="muted">${units.length} 台機台 · ${recs.length} 筆紀錄</small></div></div>
     ${Object.keys(info).length ? `<div class="box"><h3>客戶資料</h3><dl class="info">${Object.entries(info).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${/電話|手機|市話/.test(k) ? `<a href="tel:${esc(v.replace(/[^\d+]/g, ''))}">${esc(v)}</a>` : esc(v)}</dd>`).join('')}</dl></div>` : ''}
@@ -473,7 +491,10 @@ function pickFrom({ title, items, current, placeholder, newText = v => `＋ 新�
     };
     paint();
     setTimeout(() => { if (matchMedia('(hover: hover)').matches) $('#pkQ').focus(); }, 50);
-    $('#pkQ').addEventListener('input', paint);
+    let composing = false;
+    $('#pkQ').addEventListener('compositionstart', () => { composing = true; });
+    $('#pkQ').addEventListener('compositionend', () => { composing = false; paint(); });
+    $('#pkQ').addEventListener('input', e => { if (!composing && !e.isComposing) paint(); });
     $('#pkQ').addEventListener('keydown', e => { if (e.key === 'Enter' && $('#pkQ').value.trim()) { const first = $('#pkList [data-pv]'); closeDialog(); ok(first ? first.dataset.pv : $('#pkQ').value.trim()); } });
     d.addEventListener('click', e => { const b = e.target.closest('[data-pv]'); if (!b) return; closeDialog(); ok(b.dataset.pv === '__cancel' ? null : b.dataset.pv); });
   });
@@ -699,15 +720,15 @@ function renderDocs() {
   let partial = [];
   if (docFilter) { const r = rank(list, docFilter, Fields.docs); list = r.full; partial = r.partial; }
   else list = list.slice().sort((a, b) => String(b.time).localeCompare(String(a.time)));
-  pane.innerHTML = `<div class="pane-head"><h2>📄 零件文件</h2><button type="button" class="primary" id="upBtn">＋ 上傳文件</button></div>
-    <div class="filter"><input type="search" id="docFilter" placeholder="搜尋文件名稱，例：螺帽、M8 螺帽…" value="${esc(docFilter)}"></div>
-    ${cats.length ? `<div class="scope wrap"><button type="button" data-cat="" class="${docCat ? '' : 'on'}">全部 ${Store.docs.length}</button>${cats.map(c => `<button type="button" data-cat="${esc(c)}" class="${docCat === c ? 'on' : ''}">${esc(c)} ${Store.docs.filter(d => d.category === c).length}</button>`).join('')}</div>` : ''}
+  const fresh = pane.dataset.view !== 'docs';
+  mountFilter(pane, 'docs', `<div class="pane-head"><h2>📄 零件文件</h2><button type="button" class="primary" id="upBtn">＋ 上傳文件</button></div>
+    <div class="filter"><input type="search" id="docFilter" placeholder="搜尋文件名稱，例：螺帽、M8 螺帽…" value="${esc(docFilter)}"></div>`,
+    `${cats.length ? `<div class="scope wrap"><button type="button" data-cat="" class="${docCat ? '' : 'on'}">全部 ${Store.docs.length}</button>${cats.map(c => `<button type="button" data-cat="${esc(c)}" class="${docCat === c ? 'on' : ''}">${esc(c)} ${Store.docs.filter(d => d.category === c).length}</button>`).join('')}</div>` : ''}
     ${docFilter ? `<p class="sum">找到 <b>${list.length}</b> 份${partial.length ? `，部分符合 ${partial.length} 份` : ''}</p>` : ''}
     ${list.length ? `<div class="doc-grid">${list.map(d => docCard(d)).join('')}</div>` : `<div class="empty">${docFilter || docCat ? '沒有符合的文件' : '<b>還沒有文件</b><br>按「＋ 上傳文件」，選 PDF 或照片，取一個好找的名字，例如「M20x50L 六角螺絲 規格書」。'}</div>`}
-    ${partial.length ? `<details class="partial"><summary>部分符合 ${partial.length} 份</summary><div class="doc-grid">${partial.map(d => docCard(d)).join('')}</div></details>` : ''}`;
-  const f = $('#docFilter');
-  f.addEventListener('input', () => { docFilter = f.value; const pos = f.selectionStart; renderDocs(); const nf = $('#docFilter'); nf.focus(); nf.setSelectionRange(pos, pos); });
-  $('#upBtn').addEventListener('click', () => uploadDocs());
+    ${partial.length ? `<details class="partial"><summary>部分符合 ${partial.length} 份</summary><div class="doc-grid">${partial.map(d => docCard(d)).join('')}</div></details>` : ''}`,
+    'docFilter', v => { docFilter = v; renderDocs(); });
+  if (fresh) $('#upBtn').addEventListener('click', () => uploadDocs());
 }
 function docCard(d) {
   return `<button type="button" class="doc-card" data-doc="${esc(d.id)}"><div class="doc-thumb">${docThumb(d)}</div>
@@ -848,22 +869,22 @@ function renderMach() {
   if (!name) {
     const list = machines();
     const shown = machFilter ? rank(list, machFilter, m => [[m.name, 3], [m.rows.map(r => [r.part, r.partNo, r.position].join(' ')).join(' '), 1]]).full : list;
-    pane.innerHTML = `<div class="pane-head"><h2>🛠️ 機台零件</h2><span class="muted">${list.length} 種機台 · ${Store.mach.length} 個料號</span></div>
-      <div class="filter"><input type="search" id="machFilter" placeholder="篩選機種、品名、料號…" value="${esc(machFilter)}"></div>
-      ${shown.length ? `<div class="cards">${shown.map(m => {
+    mountFilter(pane, 'machList', `<div class="pane-head"><h2>🛠️ 機台零件</h2><span class="muted f-count">${list.length} 種機台 · ${Store.mach.length} 個料號</span></div>
+      <div class="filter"><input type="search" id="machFilter" placeholder="篩選機種、品名、料號…" value="${esc(machFilter)}"></div>`,
+      `${shown.length ? `<div class="cards">${shown.map(m => {
         const photos = new Set(m.rows.flatMap(r => r.photos || [])).size;
         const groups = positionCards(m.rows).length;
         return `<a class="card mach-card" href="#mach/${encodeURIComponent(m.name)}"><div class="avatar sq">🛠️</div>
           <div class="cc-main"><b>${highlight(m.name, machFilter)}</b><small class="muted">${groups} 個使用位置 · ${m.rows.length} 個料號${photos ? ` · 📷 ${photos}` : ''} · ${fmtDay(m.last)}</small>
           <div class="chips">${m.rows.slice(0, 4).map(r => `<span class="chip">${highlight(r.part || r.partNo, machFilter)}</span>`).join('')}${m.rows.length > 4 ? `<span class="chip more">+${m.rows.length - 4}</span>` : ''}</div></div></a>`;
-      }).join('')}</div>` : `<div class="empty">${machFilter ? '沒有符合的機台' : `<b>還沒有機台零件</b><br>在下面輸入框打，例如：<br><code>機種 PF4A<br>料號 4AA024080<br>品名 M24*80L外六角螺絲<br>使用位置 進料室<br>數量 6組</code>`}</div>`}`;
-    const f = $('#machFilter');
-    f.addEventListener('input', () => { machFilter = f.value; const pos = f.selectionStart; renderMach(); const nf = $('#machFilter'); nf.focus(); nf.setSelectionRange(pos, pos); });
+      }).join('')}</div>` : `<div class="empty">${machFilter ? '沒有符合的機台' : `<b>還沒有機台零件</b><br>在下面輸入框打，例如：<br><code>機種 PF4A<br>料號 4AA024080<br>品名 M24*80L外六角螺絲<br>使用位置 進料室<br>數量 6組</code>`}</div>`}`,
+      'machFilter', v => { machFilter = v; renderMach(); }, `${list.length} 種機台 · ${Store.mach.length} 個料號`);
   } else {
     const rows = Store.mach.filter(r => (r.machine || '（未填機台）') === name);
     const cards = positionCards(rows);
     machCards = cards;
     const photos = [...new Set(rows.flatMap(r => r.photos || []))];
+    pane.dataset.view = '';
     pane.innerHTML = `<div class="pane-head"><a class="back" href="#mach">‹ 機台列表</a></div>
       <div class="profile"><div class="avatar lg sq">🛠️</div><div><h2>${esc(name)}</h2><small class="muted">${cards.length} 個使用位置 · ${rows.length} 個料號</small></div></div>
       <div class="filter"><input type="search" id="machRowFilter" placeholder="在這台機台裡找品名、料號、位置…"></div>

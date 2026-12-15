@@ -84,7 +84,18 @@ function renderScan() {
   });
   $$('[data-xlsx]', pane).forEach(b => b.addEventListener('click', () => scanDownload(b.dataset.xlsx, b)));
   scanBindTables();
+  scanFitPaper();
 }
+// 預覽像一張縮小的紙：手機上整張縮到剛好放得下，不用左右滑
+function scanFitPaper() {
+  $$('.sc-paper').forEach(pp => {
+    const sh = pp.querySelector('.sc-sheet'); if (!sh || !pp.clientWidth) return;
+    const cs = getComputedStyle(pp), inner = pp.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    const z = Math.min(1, (inner - 1) / sh.offsetWidth);
+    sh.style.zoom = z < 1 ? z.toFixed(3) : '';
+  });
+}
+window.addEventListener('resize', () => { if (document.body.dataset.tab === 'scan') scanFitPaper(); });
 
 async function scanCopy() {
   try { await navigator.clipboard.writeText(SCAN_PROMPT); return true; } catch (e) { return false; }
@@ -211,7 +222,7 @@ function scanTableHtml(t, ti) {
         <label><input type="checkbox" data-l="landscape"${L.landscape ? ' checked' : ''}> 橫向紙張</label>
         <label class="sc-lay-wide">表格下方文字 <input type="text" data-l="footer" value="${esc(L.footer)}" placeholder="例：申請人簽名："></label>
       </div>
-      <div class="sc-paper${L.landscape ? ' land' : ''}">${scanPreviewHtml(t)}</div>
+      <div class="sc-paper${L.landscape ? ' land' : ''}"><div class="sc-sheet">${scanPreviewHtml(t)}</div></div>
     </details>
   </section>`;
 }
@@ -227,7 +238,7 @@ function scanBindTables() {
       else if (el.dataset.col != null) t.columns[+el.dataset.col] = v;
       else if (el.dataset.r != null) t.rows[+el.dataset.r][+el.dataset.c] = v;
       scanSave();
-      clearTimeout(sec._pv); sec._pv = setTimeout(() => { const pv = sec.querySelector('.sc-paper'); if (pv) pv.innerHTML = scanPreviewHtml(t); }, 400);
+      clearTimeout(sec._pv); sec._pv = setTimeout(() => { const pv = sec.querySelector('.sc-sheet'); if (pv) pv.innerHTML = scanPreviewHtml(t); }, 400);
     });
     sec.addEventListener('change', e => {
       const el = e.target, k = el.dataset.l; if (!k) return;
@@ -238,7 +249,7 @@ function scanBindTables() {
       else L[k] = Math.max(0, Math.min(+el.max || 60, Math.round(+el.value) || 0));
       scanOpenLay.add(t.id); scanSave(); renderScan();
     });
-    sec.querySelector('.sc-lay')?.addEventListener('toggle', e => { e.target.open ? scanOpenLay.add(t.id) : scanOpenLay.delete(t.id); });
+    sec.querySelector('.sc-lay')?.addEventListener('toggle', e => { e.target.open ? (scanOpenLay.add(t.id), scanFitPaper()) : scanOpenLay.delete(t.id); });
     sec.addEventListener('click', e => {
       const b = e.target.closest('button'); if (!b) return;
       if (b.dataset.delrow != null) { t.rows.splice(+b.dataset.delrow, 1); }

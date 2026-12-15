@@ -104,13 +104,13 @@ document.addEventListener('click', e => {
 function parseHash() {
   const h = decodeURIComponent(location.hash.slice(1));
   const [tab, ...rest] = h.split('/');
-  return { tab: ['search', 'cust', 'docs', 'mach', 'todo'].includes(tab) ? tab : 'search', id: rest.join('/') };
+  return { tab: ['search', 'cust', 'docs', 'mach', 'todo', 'scan'].includes(tab) ? tab : 'search', id: rest.join('/') };
 }
 function go(tab, id = '') { location.hash = '#' + tab + (id ? '/' + encodeURIComponent(id) : ''); }
 window.addEventListener('hashchange', () => { if (!$('#modal').classList.contains('hidden')) closeModal(); closeLightbox(); route = parseHash(); render(); window.scrollTo(0, 0); });
 function render() {
   route = parseHash();
-  ['search', 'cust', 'docs', 'mach', 'todo'].forEach(t => $('#v-' + t).classList.toggle('hidden', t !== route.tab));
+  ['search', 'cust', 'docs', 'mach', 'todo', 'scan'].forEach(t => $('#v-' + t).classList.toggle('hidden', t !== route.tab));
   $$('[data-tab]').forEach(a => a.classList.toggle('on', a.dataset.tab === route.tab));
   document.body.dataset.tab = route.tab;
   if (route.tab === 'search') renderSearch();
@@ -118,6 +118,7 @@ function render() {
   if (route.tab === 'docs') renderDocs();
   if (route.tab === 'mach') renderMach();
   if (route.tab === 'todo') renderTodo();
+  if (route.tab === 'scan') renderScan();
 }
 
 // ═══════════════ 全域搜尋 ═══════════════
